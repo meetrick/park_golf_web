@@ -1,6 +1,8 @@
-import type { HeightGrid, SurfaceKind } from '@park-golf/contracts';
+import type { GroundPoint, HeightGrid, HoleDefinition, SurfaceKind } from '@park-golf/contracts';
+import { sampleSurfaceAt } from '@park-golf/course-engine';
 import {
   BufferAttribute,
+  Color,
   Mesh,
   MeshStandardMaterial,
   PlaneGeometry,
@@ -18,6 +20,8 @@ const surfaceColors: Record<SurfaceKind, number> = {
 
 export interface TerrainMeshOptions {
   readonly surface?: SurfaceKind;
+  /** 지정하면 정점마다 표면을 샘플링해 색을 입힌다. 미지정 시 surface/default 단색. */
+  readonly hole?: HoleDefinition;
   readonly receiveShadow?: boolean;
 }
 
@@ -28,6 +32,13 @@ function heightAt(grid: HeightGrid, column: number, row: number): number {
     throw new Error(`HeightGrid 고도 인덱스가 범위를 벗어났습니다: ${index}`);
   }
   return value;
+}
+
+function surfaceColorAt(hole: HoleDefinition | undefined, fallback: SurfaceKind, point: GroundPoint): number {
+  if (!hole) {
+    return surfaceColors[fallback];
+  }
+  return surfaceColors[sampleSurfaceAt(hole, point)];
 }
 
 /** 계약 HeightGrid를 Three.js 지형 메시로 변환한다. 행=Z, 열=X. */
@@ -55,6 +66,10 @@ export function createTerrainMeshFromHeightGrid(
     throw new Error('지형 position attribute를 읽을 수 없습니다.');
   }
 
+  const fallbackSurface = options.surface ?? options.hole?.defaultSurface ?? 'fairway';
+  const colors = new Float32Array(positions.count * 3);
+  const scratch = new Color();
+
   for (let row = 0; row < grid.rows; row += 1) {
     for (let column = 0; column < grid.columns; column += 1) {
       const vertexIndex = row * grid.columns + column;
@@ -62,14 +77,21 @@ export function createTerrainMeshFromHeightGrid(
       const z = grid.originM.z + row * grid.spacingM;
       const y = heightAt(grid, column, row);
       positions.setXYZ(vertexIndex, x, y, z);
+
+      scratch.set(surfaceColorAt(options.hole, fallbackSurface, { x, z }));
+      colors[vertexIndex * 3] = scratch.r;
+      colors[vertexIndex * 3 + 1] = scratch.g;
+      colors[vertexIndex * 3 + 2] = scratch.b;
     }
   }
 
   positions.needsUpdate = true;
+  geometry.setAttribute('color', new BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
 
   const material = new MeshStandardMaterial({
-    color: surfaceColors[options.surface ?? 'fairway'],
+    color: 0xffffff,
+    vertexColors: true,
     roughness: 0.95,
     metalness: 0.02,
   });

@@ -95,6 +95,7 @@ export class CourseScene {
     this.scene.add(sun);
 
     const terrain = createTerrainMeshFromHeightGrid(options.hole.terrain, {
+      hole: options.hole,
       surface: options.hole.defaultSurface,
     });
     this.root.add(terrain);
