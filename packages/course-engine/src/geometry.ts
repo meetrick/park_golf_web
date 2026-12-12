@@ -207,11 +207,11 @@ export function sampleSurfaceAt(hole: HoleDefinition, point: GroundPoint): Surfa
   return hole.defaultSurface;
 }
 
-/**
- * 지형 메시(Three.js PlaneGeometry) 및 물리 엔진(sampleHeightGrid)과 동일한
- * 삼각형 대각선 분할(u + v > 1) 기준으로 (x, z) 지점의 지표 높이를 보간한다.
- */
-export function sampleHeightGridAt(grid: HeightGrid, point: GroundPoint): number {
+/** 지형 메시와 같은 삼각형에서 높이와 X/Z 경사를 구한다. 격자 밖 좌표는 가장자리에 맞춘다. */
+export function sampleHeightGridWithGradient(
+  grid: HeightGrid,
+  point: GroundPoint,
+): { readonly heightM: number; readonly gradient: GroundPoint } {
   const x = Math.max(0, Math.min(grid.columns - 1, (point.x - grid.originM.x) / grid.spacingM));
   const z = Math.max(0, Math.min(grid.rows - 1, (point.z - grid.originM.z) / grid.spacingM));
   const col = Math.min(grid.columns - 2, Math.floor(x));
@@ -231,5 +231,12 @@ export function sampleHeightGridAt(grid: HeightGrid, point: GroundPoint): number
   const upper = u + v > 1;
   const riseX = upper ? h11 - h01 : h10 - h00;
   const riseZ = upper ? h11 - h10 : h01 - h00;
-  return upper ? h11 - (1 - u) * riseX - (1 - v) * riseZ : h00 + u * riseX + v * riseZ;
+  return {
+    heightM: upper ? h11 - (1 - u) * riseX - (1 - v) * riseZ : h00 + u * riseX + v * riseZ,
+    gradient: { x: riseX / grid.spacingM, z: riseZ / grid.spacingM },
+  };
+}
+
+export function sampleHeightGridAt(grid: HeightGrid, point: GroundPoint): number {
+  return sampleHeightGridWithGradient(grid, point).heightM;
 }

@@ -8,6 +8,7 @@ export {
   isPointInPolygon,
   isPointWithinBounds,
   sampleHeightGridAt,
+  sampleHeightGridWithGradient,
   sampleSurfaceAt,
   type GridBounds,
 } from './geometry';
