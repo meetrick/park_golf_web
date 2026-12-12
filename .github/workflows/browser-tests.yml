@@ -15,7 +15,7 @@ permissions:
 jobs:
   first-hole:
     name: Playwright first hole
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright 1.52 supports this image
     timeout-minutes: 15
     env:
       PAGES_BASE_PATH: /park_golf_web/
