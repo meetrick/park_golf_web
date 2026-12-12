@@ -105,6 +105,16 @@
   font-size: calc(var(--pg-font-caption) * var(--pg-text-scale));
 }
 
+.score-screen {
+  display: grid;
+  gap: var(--pg-space-4);
+  align-content: start;
+}
+
+.app-header .control-row {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 @media (max-width: 900px) {
   .app-stage {
     grid-template-columns: 1fr;
