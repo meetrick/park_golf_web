@@ -123,6 +123,10 @@ importers:
         version: 5.1.2(@types/node@22.20.8)(vite@8.4.2(@types/node@22.20.8))
 
   packages/ui:
+    dependencies:
+      '@park-golf/contracts':
+        specifier: workspace:*
+        version: link:../contracts
     devDependencies:
       '@types/react':
         specifier: 19.3.3
