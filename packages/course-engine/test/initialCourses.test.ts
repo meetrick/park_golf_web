@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { distance2D, parseCourseJson, sampleSurfaceAt } from '../src';
+import { distance2D, parseCourseJson, sampleHeightGridAt, sampleSurfaceAt } from '../src';
 
 const COURSES_DIR = resolve(import.meta.dirname, '../../../content/courses');
 
@@ -27,6 +27,11 @@ describe('초기 코스 데이터 로드 및 검증 (#17)', () => {
     expect(distance2D(hole.teeM, hole.cup.positionM)).toBe(48);
     expect(sampleSurfaceAt(hole, hole.teeM)).toBe('tee');
     expect(sampleSurfaceAt(hole, hole.cup.positionM)).toBe('green');
+    expect(hole.teeM.y).toBeCloseTo(sampleHeightGridAt(hole.terrain, hole.teeM), 9);
+    expect(hole.cup.positionM.y).toBeCloseTo(
+      sampleHeightGridAt(hole.terrain, hole.cup.positionM),
+      9,
+    );
   });
 
   it('송도 영감 3홀 코스(songdo-inspired-3hole.json)의 스키마, 홀 전환, 거리·티·컵 위치를 검증한다', () => {
@@ -59,6 +64,11 @@ describe('초기 코스 데이터 로드 및 검증 (#17)', () => {
       expect(distance2D(hole.teeM, hole.cup.positionM)).toBe(target.distanceM);
       expect(sampleSurfaceAt(hole, hole.teeM)).toBe('tee');
       expect(sampleSurfaceAt(hole, hole.cup.positionM)).toBe('green');
+      expect(hole.teeM.y).toBeCloseTo(sampleHeightGridAt(hole.terrain, hole.teeM), 9);
+      expect(hole.cup.positionM.y).toBeCloseTo(
+        sampleHeightGridAt(hole.terrain, hole.cup.positionM),
+        9,
+      );
       totalPar += hole.par;
     }
     expect(totalPar).toBe(12);

@@ -12,7 +12,7 @@
       "par": 3,
       "teeM": { "x": 0, "y": 0, "z": -2 },
       "cup": {
-        "positionM": { "x": 0, "y": 0, "z": -50 },
+        "positionM": { "x": 0, "y": 0.175, "z": -50 },
         "radiusM": 0.1
       },
       "terrain": {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, StatusMessage, textScaleOptions, type TextScale } from '@park-golf/ui';
 import { SceneView } from './SceneView';
+import { shouldIgnorePlayShortcut } from './keyboardPlay';
 import {
   beginShot,
   clampPower,
@@ -68,6 +69,9 @@ export function App() {
         );
       }
       if (event.key === ' ' || event.key === 'Enter') {
+        if (shouldIgnorePlayShortcut(event.target)) {
+          return;
+        }
         event.preventDefault();
         setPlay((current) => {
           const resolution = beginShot(current);
@@ -213,7 +217,7 @@ export function App() {
           </div>
 
           <p className="hint">
-            키보드: ← → 조준, ↑ ↓ 세기, Space/Enter 샷
+            키보드: ← → 조준, ↑ ↓ 세기, 플레이 영역 Space/Enter 샷(버튼 포커스 시 해당 버튼만)
           </p>
         </aside>
       </div>

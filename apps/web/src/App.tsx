@@ -7,6 +7,7 @@ import {
   type CourseCameraMode,
 } from '@park-golf/renderer';
 import { CourseCanvas } from './CourseCanvas';
+import { shouldIgnorePlayShortcut } from './keyboardPlay';
 import { createDemoScorecard } from './mockScorecard';
 import {
   beginShot,
@@ -144,6 +145,9 @@ export function App() {
         );
       }
       if (event.key === ' ' || event.key === 'Enter') {
+        if (shouldIgnorePlayShortcut(event.target)) {
+          return;
+        }
         event.preventDefault();
         runShotRef.current();
       }
@@ -327,7 +331,10 @@ export function App() {
               ))}
             </div>
 
-            <p className="hint">키보드: ← → 조준, ↑ ↓ 세기, Space/Enter 샷. 공 이동 중에는 입력이 잠깁니다.</p>
+            <p className="hint">
+              키보드: ← → 조준, ↑ ↓ 세기, 플레이 영역에서 Space/Enter 샷. 버튼에 포커스한 Enter는 해당 버튼만
+              동작합니다. 공 이동 중에는 입력이 잠깁니다.
+            </p>
           </aside>
         </div>
       ) : null}
