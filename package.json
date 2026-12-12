@@ -8,10 +8,12 @@
   },
   "scripts": {
     "dev": "pnpm --filter @park-golf/web dev",
+    "dev:prototype": "pnpm --filter @park-golf/gameplay-prototype dev",
     "lint": "eslint .",
     "typecheck": "pnpm -r typecheck",
-    "test": "vitest run",
+    "test": "vitest run packages/contracts/test && pnpm --filter @park-golf/ui test && pnpm --filter @park-golf/renderer test && pnpm --filter @park-golf/gameplay-prototype test",
     "build": "pnpm --filter @park-golf/web build",
+    "build:prototype": "pnpm --filter @park-golf/gameplay-prototype build",
     "preview": "pnpm --filter @park-golf/web preview"
   },
   "devDependencies": {
