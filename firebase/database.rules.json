@@ -2,11 +2,15 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "matchMembers": {
+      ".read": false,
+      ".write": false
+    },
     "presence": {
       "$matchId": {
+        ".read": "auth != null && root.child('matchMembers').child($matchId).child(auth.uid).val() === true",
         "$uid": {
-          ".read": "auth != null",
-          ".write": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid && root.child('matchMembers').child($matchId).child(auth.uid).val() === true",
           ".validate": "newData.hasChildren(['online', 'lastSeen']) && newData.child('online').isBoolean() && newData.child('lastSeen').isNumber()"
         }
       }

@@ -16,7 +16,8 @@
   ],
   "leaderboards": [
     {
-      "scopeKey": "practice@0.1.0__fixture-only@0.0.1",
+      "course": { "id": "practice-1hole", "version": "0.1.0" },
+      "ruleset": { "id": "fixture-only", "version": "0.0.1" },
       "uid": "demo-player-1",
       "displayName": "연습선수1",
       "bestStrokes": 3,
@@ -28,11 +29,17 @@
       "matchId": "demo-match-1",
       "inviteCode": "PG2026",
       "hostUid": "demo-player-1",
-      "course": { "id": "practice", "version": "0.1.0" },
+      "course": { "id": "practice-1hole", "version": "0.1.0" },
       "ruleset": { "id": "fixture-only", "version": "0.0.1" },
       "status": "lobby",
       "memberUids": ["demo-player-1", "demo-player-2"],
       "lastEventSequence": 0
     }
-  ]
+  ],
+  "rtdbMatchMembers": {
+    "demo-match-1": {
+      "demo-player-1": true,
+      "demo-player-2": true
+    }
+  }
 }

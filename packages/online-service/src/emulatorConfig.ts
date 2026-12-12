@@ -19,6 +19,11 @@ export interface LocalEmulatorConfigInput {
   readonly database?: Partial<EmulatorEndpoint>;
 }
 
+export interface VersionScopeRef {
+  readonly id: string;
+  readonly version: string;
+}
+
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost']);
 const DEMO_PROJECT_PREFIX = 'demo-';
 
@@ -105,16 +110,43 @@ export function createLocalEmulatorConfig(
   });
 }
 
-/**
- * 코스·코스 버전·규칙 ID·규칙 버전 조합별 리더보드 스코프 키를 생성한다.
- */
-export function buildLeaderboardScopeKey(
-  course: { readonly id: string; readonly version: string },
-  ruleset: { readonly id: string; readonly version: string },
-): string {
-  const parts = [course.id, course.version, ruleset.id, ruleset.version].map((v) => v.trim());
-  if (parts.some((v) => v.length === 0 || v.includes('/'))) {
-    throw new Error('리더보드 스코프 키 구성 요소는 비어 있거나 "/"를 포함할 수 없습니다.');
+function encodePathSegment(label: string, value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    throw new Error(`${label} 값은 비어 있을 수 없습니다.`);
   }
-  return `${parts[0]}@${parts[1]}__${parts[2]}@${parts[3]}`;
+  return encodeURIComponent(trimmed);
+}
+
+/**
+ * 코스 ID·버전 + 규칙 ID·버전 조합을 충돌 없는 세그먼트 분리 경로로 변환한다.
+ * 각 세그먼트를 가역 인코딩(encodeURIComponent)하므로 `@`, `__`, `/` 등 특수문자가
+ * 포함된 서로 다른 식별자 조합도 절대 같은 경로로 충돌하지 않는다.
+ */
+export function buildLeaderboardScopePath(
+  course: VersionScopeRef,
+  ruleset: VersionScopeRef,
+): string {
+  const courseId = encodePathSegment('course.id', course.id);
+  const courseVersion = encodePathSegment('course.version', course.version);
+  const rulesetId = encodePathSegment('ruleset.id', ruleset.id);
+  const rulesetVersion = encodePathSegment('ruleset.version', ruleset.version);
+  return `leaderboards/${courseId}/courseVersions/${courseVersion}/rulesets/${rulesetId}/rulesetVersions/${rulesetVersion}`;
+}
+
+export function buildLeaderboardEntryPath(
+  course: VersionScopeRef,
+  ruleset: VersionScopeRef,
+  uid: string,
+): string {
+  const encodedUid = encodePathSegment('uid', uid);
+  return `${buildLeaderboardScopePath(course, ruleset)}/entries/${encodedUid}`;
+}
+
+/** 하위 호환 별칭: 세그먼트 분리 순위표 경로를 반환한다. */
+export function buildLeaderboardScopeKey(
+  course: VersionScopeRef,
+  ruleset: VersionScopeRef,
+): string {
+  return buildLeaderboardScopePath(course, ruleset);
 }
