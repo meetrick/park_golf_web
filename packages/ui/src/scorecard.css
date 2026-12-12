@@ -1,0 +1,61 @@
+.pg-scorecard,
+.pg-results {
+  display: grid;
+  gap: var(--pg-space-3);
+}
+
+.pg-scorecard h2,
+.pg-results h2 {
+  margin: 0;
+  font-size: calc(var(--pg-font-title) * var(--pg-text-scale));
+  color: var(--pg-color-grass-deep);
+}
+
+.pg-scorecard__meta {
+  margin: 0;
+  color: var(--pg-color-muted);
+}
+
+.pg-scorecard__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: calc(var(--pg-font-caption) * var(--pg-text-scale));
+}
+
+.pg-scorecard__table th,
+.pg-scorecard__table td {
+  padding: var(--pg-space-3) var(--pg-space-2);
+  border-bottom: 1px solid color-mix(in srgb, var(--pg-color-earth) 25%, transparent);
+  text-align: center;
+}
+
+.pg-scorecard__table th[scope='row'] {
+  text-align: left;
+  font-weight: 700;
+}
+
+.pg-scorecard__table tfoot th,
+.pg-scorecard__table tfoot td {
+  font-weight: 800;
+  border-bottom: none;
+  background: color-mix(in srgb, var(--pg-color-fairway) 30%, white);
+}
+
+.pg-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 520px) {
+  .pg-scorecard__table {
+    display: block;
+    overflow-x: auto;
+  }
+}
