@@ -35,15 +35,15 @@ export function summarizeHole(hole: HoleScore): HoleScoreSummary {
 
 export function summarizeScorecard(scorecard: Scorecard): ScorecardSummary {
   const holes = scorecard.holes.map(summarizeHole);
-  const completedHoles = holes.filter((hole) => hole.complete).length;
-  const strokeTotal = holes.reduce((sum, hole) => sum + hole.strokes, 0);
-  const penaltyTotal = holes.reduce((sum, hole) => sum + hole.penaltyStrokes, 0);
+  const completed = holes.filter((hole) => hole.complete);
+  const strokeTotal = completed.reduce((sum, hole) => sum + hole.strokes, 0);
+  const penaltyTotal = completed.reduce((sum, hole) => sum + hole.penaltyStrokes, 0);
 
   return {
     playerId: scorecard.playerId,
     holes,
-    completedHoles,
-    incompleteHoles: holes.length - completedHoles,
+    completedHoles: completed.length,
+    incompleteHoles: holes.length - completed.length,
     strokeTotal,
     penaltyTotal,
     grandTotal: strokeTotal + penaltyTotal,
