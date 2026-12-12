@@ -251,4 +251,75 @@ describe('코스 스키마 런타임 검증', () => {
     expect(sampleSurfaceAt(hole, { x: 2, z: 2 })).toBe('rough');
     expect(sampleSurfaceAt(hole, { x: 5, z: 30 })).toBe('fairway');
   });
+
+  it('지형 격자 계산 범위 및 Float32 오버플로(spacingM·원점 합·고도)를 terrain 경로 오류로 차단한다', () => {
+    const base = createValidCourse();
+    const hole = base.holes[0]!;
+
+    // 3×2 격자에 spacingM = Number.MAX_VALUE: spacingM × (columns - 1) 무한대 오버플로 회귀 테스트
+    const maxSpacing = {
+      ...base,
+      holes: [
+        {
+          ...hole,
+          terrain: {
+            originM: { x: 0, z: 0 },
+            spacingM: Number.MAX_VALUE,
+            columns: 3,
+            rows: 2,
+            heightsM: [0, 0, 0, 0, 0, 0],
+          },
+        },
+      ],
+    };
+    const r1 = validateCourse(maxSpacing);
+    expect(r1.ok).toBe(false);
+    expect(r1.issues.map((i) => `${i.path}:${i.code}`)).toContain(
+      '$.holes[0].terrain:NON_FINITE_TERRAIN_BOUNDS',
+    );
+
+    // 개별 숫자는 Float32 범위 내이지만 originM + spacingM × (columns - 1)이 Float32를 초과하는 경우
+    const float32BoundsOverflow = {
+      ...base,
+      holes: [
+        {
+          ...hole,
+          terrain: {
+            originM: { x: 3e38, z: 0 },
+            spacingM: 1e38,
+            columns: 3,
+            rows: 2,
+            heightsM: [0, 0, 0, 0, 0, 0],
+          },
+        },
+      ],
+    };
+    const r2 = validateCourse(float32BoundsOverflow);
+    expect(r2.ok).toBe(false);
+    expect(r2.issues.map((i) => `${i.path}:${i.code}`)).toContain(
+      '$.holes[0].terrain:NON_FINITE_TERRAIN_BOUNDS',
+    );
+
+    // 고도 값이 Float32 유한 범위를 초과하는 경우
+    const float32HeightOverflow = {
+      ...base,
+      holes: [
+        {
+          ...hole,
+          terrain: {
+            originM: { x: 0, z: 0 },
+            spacingM: 50,
+            columns: 2,
+            rows: 2,
+            heightsM: [0, 0, 1e40, 0],
+          },
+        },
+      ],
+    };
+    const r3 = validateCourse(float32HeightOverflow);
+    expect(r3.ok).toBe(false);
+    expect(r3.issues.map((i) => `${i.path}:${i.code}`)).toContain(
+      '$.holes[0].terrain.heightsM[2]:NON_FINITE_NUMBER',
+    );
+  });
 });

@@ -62,6 +62,11 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
+/** Three.js Float32 BufferAttribute 등 GPU·렌더러에 전달 가능한 유한수인지 확인한다. */
+function isFloat32Finite(value: unknown): value is number {
+  return isFiniteNumber(value) && Number.isFinite(Math.fround(value));
+}
+
 function validateGroundPoint(
   value: unknown,
   path: string,
@@ -78,21 +83,21 @@ function validateGroundPoint(
   }
 
   let valid = true;
-  if (!isFiniteNumber(value['x'])) {
+  if (!isFloat32Finite(value['x'])) {
     issues.push({
       severity: 'error',
       code: 'NON_FINITE_NUMBER',
       path: `${path}.x`,
-      message: 'x 좌표는 유한한 숫자여야 합니다.',
+      message: 'x 좌표는 Float32 범위 내의 유한한 숫자여야 합니다.',
     });
     valid = false;
   }
-  if (!isFiniteNumber(value['z'])) {
+  if (!isFloat32Finite(value['z'])) {
     issues.push({
       severity: 'error',
       code: 'NON_FINITE_NUMBER',
       path: `${path}.z`,
-      message: 'z 좌표는 유한한 숫자여야 합니다.',
+      message: 'z 좌표는 Float32 범위 내의 유한한 숫자여야 합니다.',
     });
     valid = false;
   }
@@ -117,12 +122,12 @@ function validateVec3(
 
   let valid = true;
   for (const axis of ['x', 'y', 'z'] as const) {
-    if (!isFiniteNumber(value[axis])) {
+    if (!isFloat32Finite(value[axis])) {
       issues.push({
         severity: 'error',
         code: 'NON_FINITE_NUMBER',
         path: `${path}.${axis}`,
-        message: `${axis} 좌표는 유한한 숫자여야 합니다.`,
+        message: `${axis} 좌표는 Float32 범위 내의 유한한 숫자여야 합니다.`,
       });
       valid = false;
     }
@@ -218,12 +223,12 @@ function validateHeightGrid(
   }
 
   const spacingM = value['spacingM'];
-  if (!isFiniteNumber(spacingM) || spacingM <= 0) {
+  if (!isFloat32Finite(spacingM) || spacingM <= 0) {
     issues.push({
       severity: 'error',
       code: 'INVALID_GRID_SPACING',
       path: `${path}.spacingM`,
-      message: '격자 간격(spacingM)은 0보다 큰 유한한 숫자여야 합니다.',
+      message: '격자 간격(spacingM)은 Float32 범위 내의 양수여야 합니다.',
     });
     valid = false;
   }
@@ -281,17 +286,48 @@ function validateHeightGrid(
 
     for (let i = 0; i < heightsRaw.length; i += 1) {
       const h = heightsRaw[i];
-      if (!isFiniteNumber(h)) {
+      if (!isFloat32Finite(h)) {
         issues.push({
           severity: 'error',
           code: 'NON_FINITE_NUMBER',
           path: `${path}.heightsM[${i}]`,
-          message: '고도 값은 유한한 숫자여야 합니다.',
+          message: '고도 값은 Float32 범위 내의 유한한 숫자여야 합니다.',
         });
         valid = false;
       } else {
         heightsM.push(h);
       }
+    }
+  }
+
+  if (
+    originM &&
+    isFiniteNumber(spacingM) &&
+    spacingM > 0 &&
+    isFiniteNumber(columns) &&
+    Number.isInteger(columns) &&
+    columns >= 2 &&
+    isFiniteNumber(rows) &&
+    Number.isInteger(rows) &&
+    rows >= 2
+  ) {
+    const widthM = (columns - 1) * spacingM;
+    const depthM = (rows - 1) * spacingM;
+    const maxX = originM.x + widthM;
+    const maxZ = originM.z + depthM;
+    if (
+      !isFloat32Finite(widthM) ||
+      !isFloat32Finite(depthM) ||
+      !isFloat32Finite(maxX) ||
+      !isFloat32Finite(maxZ)
+    ) {
+      issues.push({
+        severity: 'error',
+        code: 'NON_FINITE_TERRAIN_BOUNDS',
+        path,
+        message: '계산된 지형 격자 범위(originM + spacingM×(크기-1))가 Float32 유한 범위를 초과합니다.',
+      });
+      valid = false;
     }
   }
 
