@@ -31,17 +31,17 @@
 
 ## 3. 데이터 출처 기록(Provenance) 표준
 
-코스 JSON 및 리서치 문서에 외부 데이터를 반영할 때 다음 필드를 의무적으로 기록합니다.
+코스 데이터에 외부 자료를 반영할 때는 실제 수치를 확인한 시설 안내나 문서의 URL과 확인한 필드를 기록합니다. 예시는 출처 목록 확장안이며, 사이트의 공개 여부와 재사용 조건은 따로 확인합니다.
 
 ```json
 {
-  "sources": [
+  "dataProvenance": [
     {
       "name": "인천시설공단 송도파크골프장 공식 안내",
-      "url": "https://www.insiseol.or.kr",
+      "url": "https://www.insiseol.or.kr/park/songdo/rental/golf.jsp",
       "retrievedAt": "2026-12-12",
-      "license": "Public factual specification (operator official notice; no verbatim asset redistribution)",
-      "verifiedFields": ["facilityName", "address", "holeCount", "holes[].distanceMeters", "holes[].par"]
+      "license": "운영기관 공개 자료. 별도 재사용 허가 여부 미확인.",
+      "verifiedFields": ["facilityName", "address", "holeCount", "A·B코스 홀별 거리", "A·B코스 홀별 파"]
     }
   ]
 }

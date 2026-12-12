@@ -3,7 +3,7 @@
 > **작성 역할**: Antigravity (Content & Online Services Engineer)  
 > **문서 상태**: Bootstrap 초기 설계 권고안 (Codex 멀티플레이어 계약 및 프로젝트 오너 승인 전 초안)  
 > **검증 일자**: 2026-12-12  
-> **보안 정책**: 프로덕션 Firebase 배포, 결제(Billing) 활성화, 서비스 계정 키 커밋은 프로젝트 오너의 명시적 승인(`human-review`) 없이는 절대 수행하지 않습니다. 개발 단계에서는 **Firebase Emulator Suite** 및 로컬 목(Mock)만 사용합니다.
+> **보안 정책**: 서비스 계정 키와 관리자 토큰은 저장소에 커밋할 수 없습니다. 프로덕션 Firebase 배포와 결제 활성화는 프로젝트 오너의 명시적 승인(`human-review`)을 받습니다. 개발 단계에서는 Firebase Emulator Suite와 로컬 테스트 데이터를 사용합니다.
 
 ---
 
@@ -47,6 +47,7 @@
   - uid: string
   - courseId: string
   - courseVersion: string
+  - rulesetId: string
   - rulesetVersion: string
   - mode: "single" | "multiplayer" | "tournament"
   - holeScores: number[]
@@ -57,12 +58,13 @@
   - replayRef: string | null
   - completedAt: timestamp
 
-/leaderboards/{courseId}/entries/{uid}
+/leaderboards/{courseId}/courseVersions/{courseVersion}/rulesets/{rulesetId}/versions/{rulesetVersion}/entries/{uid}
   - uid: string
   - displayName: string
   - bestStrokes: number
   - backCountKey: string          // 동점자 백카운트 정렬용 결정적 키
   - courseVersion: string
+  - rulesetId: string
   - rulesetVersion: string
   - updatedAt: timestamp
 
@@ -71,23 +73,28 @@
   - hostUid: string
   - courseId: string
   - courseVersion: string
+  - rulesetId: string
   - rulesetVersion: string
   - status: "lobby" | "in_progress" | "completed" | "abandoned"
   - memberUids: string[]          // 최대 4명 (표준 파크골프 1조)
   - currentHole: number
   - currentTurnUid: string
-  - turnSequence: number          // 단조 증가 시퀀스 (중복 이벤트 방지)
+  - lastEventSequence: number     // 마지막으로 저장한 순번, 초기값 0
   - createdAt: timestamp
 
 /matches/{matchId}/events/{eventId}
-  - seq: number                   // turnSequence와 일치해야 수락
-  - actorUid: string
-  - type: "shot" | "penalty" | "hole_complete" | "concede"
+  - sequence: number              // 서버가 부여하는 매치별 순번, 첫 이벤트는 1
+  - actorUid: string | null       // 서버가 생성한 이벤트는 null
+  - type: string                  // 공유 MultiplayerPayload 계약의 type
   - payload: map                  // Codex packages/contracts 멀티플레이어 이벤트 계약 준수
   - createdAt: timestamp
 ```
 
 ---
+
+같은 코스·코스 버전·규칙 ID·규칙 버전 조합 안에서만 순위를 계산합니다. 조회는 해당 조합의 `entries` 컬렉션 한 곳으로 제한합니다. 신뢰 백엔드는 검증 결과에 기록된 조합으로만 문서 경로를 구성합니다.
+
+검증 사례에는 동일 사용자가 코스 A v1·v2와 규칙 R v1·v2에서 각각 기록을 제출하는 경우를 포함합니다. 네 조합의 기록이 각기 보존되고, 한 조합의 순위 조회에는 해당 조합의 기록만 반환되어야 합니다. 버전 문자열이 같아도 규칙 ID가 다르면 기록이 분리되어야 합니다.
 
 ## 4. 보안 규칙(Security Rules) 및 부정행위 방지 원칙
 
@@ -99,17 +106,19 @@
 2. **신뢰 스코어 검증 (Trusted Score Validation)**:
    - 클라이언트가 제출한 총타수를 그대로 신뢰하지 않고, 샷 이벤트 로그/리플레이 요약 및 규칙셋(`rulesetVersion`) 기반 일관성 검사 수행(예: 홀당 최소 1타, 물리적 불가능 기록·음수 타수·누락 홀 차단).
 3. **턴 검증 및 중복 이벤트 방지**:
-   - `actorUid == match.currentTurnUid` 및 `event.seq == match.turnSequence + 1` 조건을 트랜잭션으로 원자적 검증하여 중복 제출·순서 끼어들기 차단.
+   - 서버가 매치 참가 여부와 플레이어 샷의 현재 타순을 검증합니다. 트랜잭션에서 요청의 이벤트 ID와 샷 ID로 이미 수락한 결과가 있는지 확인합니다. 같은 요청의 재시도에는 이전 결과를 반환하고, 같은 ID로 변경된 입력은 거부합니다.
+   - 새 이벤트에는 `lastEventSequence + 1`을 부여한 뒤 이벤트와 `lastEventSequence`를 함께 저장합니다. 초기값은 0이고, 매치 시작 이벤트에 순번 1을 부여합니다. 서버가 생성한 타순 변경도 같은 순번을 사용합니다.
+   - 재접속한 클라이언트는 마지막으로 처리한 `sequence`보다 큰 이벤트를 오름차순으로 받아 복원합니다. 재시도가 새 순번을 소비하지 않는지와 동시에 도착한 이벤트에 서로 다른 순번이 부여되는지 테스트합니다.
 4. **입력 유효성 및 크기 제한**:
    - 문자열 길이(닉네임, 초대코드), 배열 길이(최대 4인, 최대 18홀), 허용 필드 화이트리스트(`keys().hasOnly(...)`) 강제.
 5. **환경 분리 및 비밀 보호**:
-   - 개발(Emulator / Dev)과 프로덕션 환경 설정을 완전 분리하며, `.env` 또는 공개 Web SDK 설정 외의 서비스 계정 키·관리자 토큰은 저장소에 절대 커밋하지 않음.
+   - 개발과 프로덕션 환경을 분리합니다. 로컬 `.env`는 Git에서 제외하고, 공개용 Web SDK 설정만 저장소에 포함할 수 있습니다. 서비스 계정 키와 관리자 토큰은 모든 파일에서 커밋을 금지합니다.
 
 ---
 
 ## 5. 비용 통제(Cost Control) 가이드라인
 
-- **읽기(Read) 최소화**: 리더보드는 상위 N명(예: Top 50) 집계 문서 또는 페이지네이션(`limit(20)`)으로 조회하여 전체 컬렉션 스캔 금지.
+- **읽기(Read) 최소화**: 리더보드는 코스·규칙 버전 조합별 상위 N명 집계 문서 또는 페이지네이션(`limit(20)`)으로 조회합니다.
 - **실시간 리스너 범위 제한**: 매치 진행 중에만 해당 `/matches/{matchId}` 문서 1개에 리스너를 연결하고, 라운드 종료/화면 이탈 시 즉시 구독 해제(`unsubscribe`).
 - **리플레이 데이터 압축**: 샷 입력 파라미터(방향, 파워, 초기 위치, 시드)만 저장하는 결정적 리플레이(Deterministic Replay) 방식을 Codex와 협의하여 프레임 단위 좌표 저장 대비 스토리지/대역폭 95% 이상 절감.
 - **오래된 임시 데이터 정리**: 미완료 로비 및 만료된 초대 코드는 TTL 정책(Firestore TTL)으로 자동 삭제.
