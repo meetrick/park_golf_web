@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@park-golf/contracts": "workspace:*",
+    "@park-golf/course-engine": "workspace:*",
     "three": "0.182.0"
   },
   "devDependencies": {

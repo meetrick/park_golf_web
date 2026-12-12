@@ -7,6 +7,7 @@ export {
   hasPolygonSelfIntersection,
   isPointInPolygon,
   isPointWithinBounds,
+  sampleHeightGridAt,
   sampleSurfaceAt,
   type GridBounds,
 } from './geometry';

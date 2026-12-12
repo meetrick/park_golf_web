@@ -129,6 +129,9 @@ importers:
       '@park-golf/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@park-golf/course-engine':
+        specifier: workspace:*
+        version: link:../course-engine
       three:
         specifier: 0.182.0
         version: 0.182.0

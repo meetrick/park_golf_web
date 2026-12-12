@@ -206,3 +206,30 @@ export function sampleSurfaceAt(hole: HoleDefinition, point: GroundPoint): Surfa
   }
   return hole.defaultSurface;
 }
+
+/**
+ * 지형 메시(Three.js PlaneGeometry) 및 물리 엔진(sampleHeightGrid)과 동일한
+ * 삼각형 대각선 분할(u + v > 1) 기준으로 (x, z) 지점의 지표 높이를 보간한다.
+ */
+export function sampleHeightGridAt(grid: HeightGrid, point: GroundPoint): number {
+  const x = Math.max(0, Math.min(grid.columns - 1, (point.x - grid.originM.x) / grid.spacingM));
+  const z = Math.max(0, Math.min(grid.rows - 1, (point.z - grid.originM.z) / grid.spacingM));
+  const col = Math.min(grid.columns - 2, Math.floor(x));
+  const row = Math.min(grid.rows - 2, Math.floor(z));
+
+  const cell = row * grid.columns + col;
+  const h00 = grid.heightsM[cell];
+  const h10 = grid.heightsM[cell + 1];
+  const h01 = grid.heightsM[cell + grid.columns];
+  const h11 = grid.heightsM[cell + grid.columns + 1];
+  if (h00 === undefined || h10 === undefined || h01 === undefined || h11 === undefined) {
+    throw new RangeError('지형 높이 격자에서 셀 꼭짓점을 찾을 수 없습니다.');
+  }
+
+  const u = x - col;
+  const v = z - row;
+  const upper = u + v > 1;
+  const riseX = upper ? h11 - h01 : h10 - h00;
+  const riseZ = upper ? h11 - h10 : h01 - h00;
+  return upper ? h11 - (1 - u) * riseX - (1 - v) * riseZ : h00 + u * riseX + v * riseZ;
+}

@@ -27,12 +27,13 @@ const sample: Scorecard = {
 };
 
 describe('스코어카드 요약', () => {
-  it('홀별 벌타와 합계를 계산한다', () => {
+  it('완료 홀만 타수·벌타 합계에 넣는다', () => {
     const summary = summarizeScorecard(sample);
     expect(summary.holes[0]?.total).toBe(5);
     expect(summary.penaltyTotal).toBe(1);
-    expect(summary.strokeTotal).toBe(9);
-    expect(summary.grandTotal).toBe(10);
+    // hole-2(미완료 strokes 2)는 합계에서 제외 → 4+3=7
+    expect(summary.strokeTotal).toBe(7);
+    expect(summary.grandTotal).toBe(8);
   });
 
   it('미완료 홀을 구분한다', () => {

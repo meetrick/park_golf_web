@@ -10,9 +10,9 @@
     {
       "id": "songdo-a-1",
       "par": 3,
-      "teeM": { "x": 0, "y": 0, "z": -2 },
+      "teeM": { "x": 0, "y": 0.01, "z": -2 },
       "cup": {
-        "positionM": { "x": 0, "y": 0, "z": -56 },
+        "positionM": { "x": 0, "y": 0.09, "z": -56 },
         "radiusM": 0.1
       },
       "terrain": {
@@ -72,9 +72,9 @@
     {
       "id": "songdo-a-2",
       "par": 4,
-      "teeM": { "x": 0, "y": 0, "z": -2 },
+      "teeM": { "x": 0, "y": 0.01, "z": -2 },
       "cup": {
-        "positionM": { "x": 0, "y": 0, "z": -82 },
+        "positionM": { "x": 0, "y": 0.18, "z": -82 },
         "radiusM": 0.1
       },
       "terrain": {
@@ -146,9 +146,9 @@
     {
       "id": "songdo-a-8",
       "par": 5,
-      "teeM": { "x": 0, "y": 0, "z": -2 },
+      "teeM": { "x": 0, "y": 0.01, "z": -2 },
       "cup": {
-        "positionM": { "x": 0, "y": 0, "z": -132 },
+        "positionM": { "x": 0, "y": 0.14, "z": -132 },
         "radiusM": 0.1
       },
       "terrain": {
