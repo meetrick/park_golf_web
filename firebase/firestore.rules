@@ -38,8 +38,8 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // 코스·규칙 버전 조합별 리더보드: 로그인 사용자 조회만 허용, 클라이언트 직접 쓰기 전면 금지
-    match /leaderboards/{scopeKey}/entries/{uid} {
+    // 코스 ID·버전 + 규칙 ID·버전 세그먼트별 순위표: 로그인 사용자 조회만 허용, 클라이언트 직접 쓰기 전면 금지
+    match /leaderboards/{courseId}/courseVersions/{courseVersion}/rulesets/{rulesetId}/rulesetVersions/{rulesetVersion}/entries/{uid} {
       allow read: if isSignedIn();
       allow write: if false;
     }
