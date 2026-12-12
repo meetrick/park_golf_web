@@ -22,6 +22,7 @@ export {
   CourseScene,
   ballStateAt,
   createCourseScene,
+  sampleTerrainHeight,
   type CourseCameraMode,
   type CourseSceneOptions,
 } from './courseScene';

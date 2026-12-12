@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { sampleSurfaceAt } from '@park-golf/course-engine';
-import { ballStateAt } from '../src/courseScene';
+import { sampleHeightGridAt, sampleSurfaceAt } from '@park-golf/course-engine';
+import { ballStateAt, sampleTerrainHeight } from '../src/courseScene';
 import { createDemoCourse, createDemoHole } from '../src/demoHole';
 import { disposeObject3D } from '../src/proceduralAssets';
 import { createTerrainMeshFromHeightGrid } from '../src/terrain';
@@ -19,12 +19,29 @@ describe('데모 홀 렌더 데이터', () => {
     expect(hole.cup.positionM.z).toBeLessThan(hole.teeM.z);
   });
 
-  it('티·컵 고도가 지형 격자와 맞는다', () => {
+  it('티·컵 고도가 sampleHeightGridAt·메시와 맞는다', () => {
     const hole = createDemoHole();
-    expect(hole.teeM.y).toBeTypeOf('number');
-    expect(hole.cup.positionM.y).toBeTypeOf('number');
-    expect(Number.isFinite(hole.teeM.y)).toBe(true);
-    expect(Number.isFinite(hole.cup.positionM.y)).toBe(true);
+    expect(hole.teeM.y).toBeCloseTo(sampleHeightGridAt(hole.terrain, hole.teeM), 9);
+    expect(hole.cup.positionM.y).toBeCloseTo(
+      sampleHeightGridAt(hole.terrain, hole.cup.positionM),
+      9,
+    );
+    expect(sampleTerrainHeight(hole, hole.teeM.x, hole.teeM.z)).toBeCloseTo(hole.teeM.y, 9);
+    expect(
+      sampleTerrainHeight(hole, hole.cup.positionM.x, hole.cup.positionM.z),
+    ).toBeCloseTo(hole.cup.positionM.y, 9);
+
+    const mesh = createTerrainMeshFromHeightGrid(hole.terrain, { hole });
+    const positions = mesh.geometry.getAttribute('position');
+    const teeCol = Math.round((hole.teeM.x - hole.terrain.originM.x) / hole.terrain.spacingM);
+    const teeRow = Math.round((hole.teeM.z - hole.terrain.originM.z) / hole.terrain.spacingM);
+    const teeIndex = teeRow * hole.terrain.columns + teeCol;
+    // PlaneGeometry 정점 y는 Float32라 격자 원본과 미세 오차가 날 수 있다.
+    expect(positions.getY(teeIndex)).toBeCloseTo(
+      hole.terrain.heightsM[teeIndex] ?? Number.NaN,
+      5,
+    );
+    disposeObject3D(mesh);
   });
 
   it('표면 구역은 뒤 정의가 우선한다', () => {

@@ -7,7 +7,11 @@ import {
   type CourseCameraMode,
 } from '@park-golf/renderer';
 import { CourseCanvas } from './CourseCanvas';
-import { shouldIgnorePlayShortcut } from './keyboardPlay';
+import {
+  isPlayScreenShortcutAllowed,
+  shouldIgnoreAimShortcut,
+  shouldIgnorePlayShortcut,
+} from './keyboardPlay';
 import { createDemoScorecard } from './mockScorecard';
 import {
   beginShot,
@@ -109,9 +113,17 @@ export function App() {
 
   const runShotRef = useRef(runShot);
   runShotRef.current = runShot;
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (!isPlayScreenShortcutAllowed(screenRef.current)) {
+        return;
+      }
+      if (shouldIgnoreAimShortcut(event.target)) {
+        return;
+      }
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
         setPlay((current) =>

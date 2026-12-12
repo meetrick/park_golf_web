@@ -1,4 +1,5 @@
 import type { BallState, HoleDefinition, Vec3 } from '@park-golf/contracts';
+import { sampleHeightGridAt } from '@park-golf/course-engine';
 import {
   AmbientLight,
   Color,
@@ -42,17 +43,13 @@ function toVector3(value: Vec3): Vector3 {
   return new Vector3(value.x, value.y, value.z);
 }
 
-function sampleTerrainHeight(hole: HoleDefinition, x: number, z: number): number {
+/** 티·컵·마커 배치용. course-engine 삼각형 보간과 동일하다. */
+export function sampleTerrainHeight(hole: HoleDefinition, x: number, z: number): number {
   const grid = hole.terrain;
   if (grid.columns < 2 || grid.rows < 2 || grid.spacingM <= 0) {
     return 0;
   }
-
-  const localX = (x - grid.originM.x) / grid.spacingM;
-  const localZ = (z - grid.originM.z) / grid.spacingM;
-  const col = Math.min(grid.columns - 1, Math.max(0, Math.round(localX)));
-  const row = Math.min(grid.rows - 1, Math.max(0, Math.round(localZ)));
-  return grid.heightsM[row * grid.columns + col] ?? 0;
+  return sampleHeightGridAt(grid, { x, z });
 }
 
 /** 공유 홀·공 상태를 Three.js로 표시하고 카메라·리소스 해제를 담당한다. */
