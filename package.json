@@ -11,7 +11,7 @@
     "dev:prototype": "pnpm --filter @park-golf/gameplay-prototype dev",
     "lint": "eslint .",
     "typecheck": "pnpm -r typecheck",
-    "test": "vitest run packages/contracts/test && pnpm --filter @park-golf/ui test && pnpm --filter @park-golf/renderer test && pnpm --filter @park-golf/gameplay-prototype test && pnpm --filter @park-golf/web test",
+    "test": "vitest run",
     "build": "pnpm --filter @park-golf/web build",
     "build:prototype": "pnpm --filter @park-golf/gameplay-prototype build",
     "preview": "pnpm --filter @park-golf/web preview"
