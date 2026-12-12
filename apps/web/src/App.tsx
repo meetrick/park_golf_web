@@ -1,12 +1,20 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createGroundShotEnvironment, TICKS_PER_SECOND } from '@park-golf/physics-engine';
 import type { BallState } from '@park-golf/contracts';
 import type { CharacterPose, CourseCameraMode } from '@park-golf/renderer';
-import { Button, RoundResults, ScorecardPanel, StatusMessage } from '@park-golf/ui';
+import {
+  Button,
+  RoundResults,
+  ScorecardPanel,
+  StatusMessage,
+  textScaleOptions,
+  type TextScale,
+} from '@park-golf/ui';
 import { CourseCanvas } from './CourseCanvas';
 import { shouldIgnoreAimShortcut, shouldIgnorePlayShortcut } from './keyboardPlay';
 import { beginShot, clampPower, createInitialPlayState, finishShot, rotateHeading, type PlayPhase } from './playState';
 import { practiceCourse as course, practiceHole as hole } from './practiceCourse';
+import { applyTextScale } from './textScale';
 
 type AppScreen = 'play' | 'scorecard' | 'results';
 
@@ -35,6 +43,8 @@ export function App() {
   const [reducedMotion, setReducedMotion] = useState(false);
   const [displayBall, setDisplayBall] = useState<BallState | null>(null);
   const [screen, setScreen] = useState<AppScreen>('play');
+  const [textScale, setTextScale] = useState<TextScale>(1);
+  const playAreaRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -43,6 +53,15 @@ export function App() {
     media.addEventListener('change', sync);
     return () => media.removeEventListener('change', sync);
   }, []);
+
+  useEffect(() => {
+    applyTextScale(document.documentElement, textScale);
+  }, [textScale]);
+
+  useEffect(() => {
+    if (screen !== 'play') return;
+    playAreaRef.current?.focus({ preventScroll: true });
+  }, [screen]);
 
   const shot = play.pendingShot;
   useEffect(() => {
@@ -118,11 +137,27 @@ export function App() {
   return (
     <div className="app-shell">
       <header className="app-header pg-panel">
-        <div>
-          <h1>파크골프 웹</h1>
-          <p className="lede">
-            {course.name} · 기준 타수 {hole.par}타
-          </p>
+        <div className="app-header-top">
+          <div>
+            <h1>파크골프 웹</h1>
+            <p className="lede">
+              {course.name} · 기준 타수 {hole.par}타
+            </p>
+          </div>
+          <label className="pg-label scale-label">
+            글자 크기
+            <select
+              aria-label="글자 크기"
+              value={textScale}
+              onChange={(event) => setTextScale(Number(event.target.value) as TextScale)}
+            >
+              {textScaleOptions.map((scale) => (
+                <option key={scale} value={scale}>
+                  {Math.round(scale * 100)}%
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
         <StatusMessage status={play.phase === 'paused' ? 'error' : play.phase}>{play.statusText}</StatusMessage>
         <div className="control-row" role="navigation" aria-label="화면 전환">
@@ -166,7 +201,13 @@ export function App() {
       ) : null}
 
       {screen === 'play' ? (
-        <section className="app-stage" aria-label="플레이 영역" tabIndex={0} onKeyDown={onPlayKeyDown}>
+        <section
+          ref={playAreaRef}
+          className="app-stage"
+          aria-label="플레이 영역"
+          tabIndex={0}
+          onKeyDown={onPlayKeyDown}
+        >
           <div className="canvas-host">
             <CourseCanvas
               hole={hole}
