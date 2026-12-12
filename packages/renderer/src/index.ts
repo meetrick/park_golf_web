@@ -26,3 +26,10 @@ export {
   type CourseSceneOptions,
 } from './courseScene';
 export { createDemoCourse, createDemoHole } from './demoHole';
+export {
+  applyCharacterPose,
+  createSoftCharacter,
+  getCharacterPose,
+  type CharacterPose,
+  type SoftCharacterOptions,
+} from './character';
