@@ -82,11 +82,26 @@ importers:
 
   packages/contracts: {}
 
+  packages/course-engine:
+    dependencies:
+      '@park-golf/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+  packages/online-service:
+    dependencies:
+      '@park-golf/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
   packages/physics-engine:
     dependencies:
       '@park-golf/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@park-golf/course-engine':
+        specifier: workspace:*
+        version: link:../course-engine
 
   packages/renderer:
     dependencies:

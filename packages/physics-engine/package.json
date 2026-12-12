@@ -8,6 +8,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@park-golf/contracts": "workspace:*"
+    "@park-golf/contracts": "workspace:*",
+    "@park-golf/course-engine": "workspace:*"
   }
 }
