@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, StatusMessage } from '@park-golf/ui';
+import { Button, RoundResults, ScorecardPanel, StatusMessage } from '@park-golf/ui';
 import {
   createDemoCourse,
   createDemoHole,
@@ -7,6 +7,7 @@ import {
   type CourseCameraMode,
 } from '@park-golf/renderer';
 import { CourseCanvas } from './CourseCanvas';
+import { createDemoScorecard } from './mockScorecard';
 import {
   beginShot,
   clampPower,
@@ -20,6 +21,8 @@ import {
   type PlayPhase,
   type PlayState,
 } from './playState';
+
+type AppScreen = 'play' | 'scorecard' | 'results';
 
 function poseFromPhase(phase: PlayPhase): CharacterPose {
   if (phase === 'moving') {
@@ -45,11 +48,13 @@ export function App() {
   const [cameraMode, setCameraMode] = useState<CourseCameraMode>('shot');
   const [reducedMotion, setReducedMotion] = useState(false);
   const [displayBall, setDisplayBall] = useState<PlayBall>(() => createInitialPlayState(hole).ball);
+  const [screen, setScreen] = useState<AppScreen>('play');
   const shotTokenRef = useRef(0);
   const reducedMotionRef = useRef(reducedMotion);
   const cameraModeRef = useRef(cameraMode);
   reducedMotionRef.current = reducedMotion;
   cameraModeRef.current = cameraMode;
+  const scorecard = createDemoScorecard(play);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -154,7 +159,14 @@ export function App() {
     setPlay(initial);
     setDisplayBall(initial.ball);
     setCameraMode('shot');
+    setScreen('play');
   };
+
+  useEffect(() => {
+    if (play.phase === 'holed') {
+      setScreen('results');
+    }
+  }, [play.phase]);
 
   return (
     <div className="app-shell">
@@ -167,117 +179,158 @@ export function App() {
           </p>
         </div>
         <StatusMessage status={statusTone(play.phase)}>{play.statusText}</StatusMessage>
+        <div className="control-row" role="navigation" aria-label="화면 전환">
+          <Button
+            variant={screen === 'play' ? 'primary' : 'secondary'}
+            aria-pressed={screen === 'play'}
+            onClick={() => setScreen('play')}
+          >
+            플레이
+          </Button>
+          <Button
+            variant={screen === 'scorecard' ? 'primary' : 'secondary'}
+            aria-pressed={screen === 'scorecard'}
+            onClick={() => setScreen('scorecard')}
+          >
+            스코어카드
+          </Button>
+          <Button
+            variant={screen === 'results' ? 'primary' : 'secondary'}
+            aria-pressed={screen === 'results'}
+            onClick={() => setScreen('results')}
+          >
+            결과
+          </Button>
+        </div>
       </header>
 
-      <div className="app-stage">
-        <div className="canvas-host">
-          <CourseCanvas
-            hole={hole}
-            ball={toBallState(displayBall, play.phase)}
-            cameraMode={cameraMode}
-            headingRad={play.headingRad}
-            characterPose={poseFromPhase(play.phase)}
-            reducedMotion={reducedMotion}
-          />
-        </div>
+      {screen === 'scorecard' ? (
+        <section className="pg-panel score-screen" aria-label="스코어카드 화면">
+          <ScorecardPanel scorecard={scorecard} />
+          <p className="hint">엔진(#20) 연동 전 모의 Scorecard입니다. 미완료 홀은 — 로 표시됩니다.</p>
+          <Button variant="secondary" onClick={() => setScreen('play')}>
+            플레이로 돌아가기
+          </Button>
+        </section>
+      ) : null}
 
-        <aside className="hud pg-panel" aria-label="플레이 조작">
-          <p className="hint" role="status">
-            캐릭터 포즈: {poseFromPhase(play.phase)}
-            {reducedMotion ? ' · 모션 감소' : ''}
-          </p>
-          <dl className="hud-stats">
-            <div>
-              <dt>타수</dt>
-              <dd>{play.strokes}</dd>
-            </div>
-            <div>
-              <dt>방향</dt>
-              <dd>{headingDeg}°</dd>
-            </div>
-            <div>
-              <dt>세기</dt>
-              <dd>{powerPercent}%</dd>
-            </div>
-          </dl>
+      {screen === 'results' ? (
+        <section className="pg-panel score-screen" aria-label="결과 화면">
+          <RoundResults scorecard={scorecard} courseName={course.name} onPlayAgain={reset} />
+        </section>
+      ) : null}
 
-          <div className="control-row" role="group" aria-label="방향 조절">
-            <Button
-              variant="secondary"
-              disabled={!canAim}
-              aria-label="왼쪽으로 조준"
-              onClick={() =>
-                setPlay((current) => ({
-                  ...current,
-                  headingRad: rotateHeading(current.headingRad, -0.08),
-                }))
-              }
-            >
-              왼쪽
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={!canAim}
-              aria-label="오른쪽으로 조준"
-              onClick={() =>
-                setPlay((current) => ({
-                  ...current,
-                  headingRad: rotateHeading(current.headingRad, 0.08),
-                }))
-              }
-            >
-              오른쪽
-            </Button>
+      {screen === 'play' ? (
+        <div className="app-stage">
+          <div className="canvas-host">
+            <CourseCanvas
+              hole={hole}
+              ball={toBallState(displayBall, play.phase)}
+              cameraMode={cameraMode}
+              headingRad={play.headingRad}
+              characterPose={poseFromPhase(play.phase)}
+              reducedMotion={reducedMotion}
+            />
           </div>
 
-          <label className="pg-label" htmlFor="power">
-            샷 세기
-          </label>
-          <input
-            id="power"
-            className="pg-slider"
-            type="range"
-            min={5}
-            max={100}
-            step={1}
-            disabled={!canAim}
-            value={powerPercent}
-            aria-valuemin={5}
-            aria-valuemax={100}
-            aria-valuenow={powerPercent}
-            onChange={(event) =>
-              setPlay((current) => ({
-                ...current,
-                power: clampPower(Number(event.target.value) / 100),
-              }))
-            }
-          />
+          <aside className="hud pg-panel" aria-label="플레이 조작">
+            <p className="hint" role="status">
+              캐릭터 포즈: {poseFromPhase(play.phase)}
+              {reducedMotion ? ' · 모션 감소' : ''}
+            </p>
+            <dl className="hud-stats">
+              <div>
+                <dt>타수</dt>
+                <dd>{play.strokes}</dd>
+              </div>
+              <div>
+                <dt>방향</dt>
+                <dd>{headingDeg}°</dd>
+              </div>
+              <div>
+                <dt>세기</dt>
+                <dd>{powerPercent}%</dd>
+              </div>
+            </dl>
 
-          <div className="control-row">
-            <Button disabled={!canAim} onClick={runShot}>
-              샷
-            </Button>
-            <Button variant="secondary" onClick={reset}>
-              다시 시작
-            </Button>
-          </div>
-
-          <div className="control-stack" role="group" aria-label="카메라 전환">
-            {cameraModes.map((mode) => (
+            <div className="control-row" role="group" aria-label="방향 조절">
               <Button
-                key={mode.id}
-                variant={cameraMode === mode.id ? 'primary' : 'secondary'}
-                aria-pressed={cameraMode === mode.id}
-                onClick={() => setCameraMode(mode.id)}
+                variant="secondary"
+                disabled={!canAim}
+                aria-label="왼쪽으로 조준"
+                onClick={() =>
+                  setPlay((current) => ({
+                    ...current,
+                    headingRad: rotateHeading(current.headingRad, -0.08),
+                  }))
+                }
               >
-                {mode.label}
+                왼쪽
               </Button>
-            ))}
-          </div>
+              <Button
+                variant="secondary"
+                disabled={!canAim}
+                aria-label="오른쪽으로 조준"
+                onClick={() =>
+                  setPlay((current) => ({
+                    ...current,
+                    headingRad: rotateHeading(current.headingRad, 0.08),
+                  }))
+                }
+              >
+                오른쪽
+              </Button>
+            </div>
 
-          <p className="hint">키보드: ← → 조준, ↑ ↓ 세기, Space/Enter 샷. 공 이동 중에는 입력이 잠깁니다.</p>
-        </aside>
-      </div>
+            <label className="pg-label" htmlFor="power">
+              샷 세기
+            </label>
+            <input
+              id="power"
+              className="pg-slider"
+              type="range"
+              min={5}
+              max={100}
+              step={1}
+              disabled={!canAim}
+              value={powerPercent}
+              aria-valuemin={5}
+              aria-valuemax={100}
+              aria-valuenow={powerPercent}
+              onChange={(event) =>
+                setPlay((current) => ({
+                  ...current,
+                  power: clampPower(Number(event.target.value) / 100),
+                }))
+              }
+            />
+
+            <div className="control-row">
+              <Button disabled={!canAim} onClick={runShot}>
+                샷
+              </Button>
+              <Button variant="secondary" onClick={reset}>
+                다시 시작
+              </Button>
+            </div>
+
+            <div className="control-stack" role="group" aria-label="카메라 전환">
+              {cameraModes.map((mode) => (
+                <Button
+                  key={mode.id}
+                  variant={cameraMode === mode.id ? 'primary' : 'secondary'}
+                  aria-pressed={cameraMode === mode.id}
+                  onClick={() => setCameraMode(mode.id)}
+                >
+                  {mode.label}
+                </Button>
+              ))}
+            </div>
+
+            <p className="hint">키보드: ← → 조준, ↑ ↓ 세기, Space/Enter 샷. 공 이동 중에는 입력이 잠깁니다.</p>
+          </aside>
+        </div>
+      ) : null}
     </div>
   );
 }
