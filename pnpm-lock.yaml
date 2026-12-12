@@ -146,6 +146,12 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@22.20.8)(vite@8.4.2(@types/node@22.20.8))
 
+  packages/rule-engine:
+    dependencies:
+      '@park-golf/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
   packages/ui:
     dependencies:
       '@park-golf/contracts':
