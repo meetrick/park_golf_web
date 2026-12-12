@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, StatusMessage, textScaleOptions, type TextScale } from '@park-golf/ui';
 import { SceneView } from './SceneView';
-import { shouldIgnorePlayShortcut } from './keyboardPlay';
+import { shouldIgnoreAimShortcut, shouldIgnorePlayShortcut } from './keyboardPlay';
 import {
   beginShot,
   clampPower,
@@ -36,6 +36,9 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (shouldIgnoreAimShortcut(event.target)) {
+        return;
+      }
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
         setPlay((current) =>

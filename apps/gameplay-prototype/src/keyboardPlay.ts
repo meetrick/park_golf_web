@@ -13,3 +13,11 @@ export function shouldIgnorePlayShortcut(target: EventTarget | null): boolean {
     ),
   );
 }
+
+/** 슬라이더·입력에 포커스면 화살표는 브라우저 기본 동작을 살린다. */
+export function shouldIgnoreAimShortcut(target: EventTarget | null): boolean {
+  if (!hasClosest(target)) {
+    return false;
+  }
+  return Boolean(target.closest('input, select, textarea, [contenteditable="true"]'));
+}
