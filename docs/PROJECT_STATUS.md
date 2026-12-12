@@ -7,10 +7,10 @@
 | 전환 조건 | 상태 |
 | --- | --- |
 | 아키텍처, 소유권, 계약 및 검증 명령 | 부트스트랩 브랜치에 작성 |
-| 초기 GitHub 라벨과 이슈 | GitHub 연결의 쓰기 권한 확인 필요 |
-| GitHub Actions 실행 | 부트스트랩 브랜치 게시 필요 |
-| Cursor와 Antigravity 검토 및 독립 승인 | 부트스트랩 PR 필요 |
-| 기본 브랜치 보호 | 저장소 정보에 비활성으로 표시됨. 소유자가 설정 결정 |
-| GitHub Pages 배포 | 저장소의 Pages 배포 소스 및 첫 배포 확인 필요 |
+| 초기 GitHub 라벨과 이슈 | [초기 백로그](https://github.com/meetrick/park_golf_web/issues)에서 역할과 선행 작업을 추적 |
+| GitHub Actions 실행 | 부트스트랩 PR에서 현재 커밋의 `Validate workspace` 결과 확인 |
+| Cursor와 Antigravity 검토 및 독립 승인 | PR에서 두 역할 검토와 독립 GitHub 승인을 기록 |
+| 기본 브랜치 보호 | `main` 보호 및 적용 규칙이 비활성이다. 소유자가 설정을 승인한다. |
+| GitHub Pages 배포 | 최초 조회 시 Pages 사이트가 구성되어 있지 않다. 승인된 코드의 첫 배포 전에 배포 소스를 확인한다. |
 
 부트스트랩 PR이 검토·병합되고 완료 조건이 확인된 뒤, 별도의 검토를 거쳐 단계 값을 `MVP_DEVELOPMENT`로 바꾼다.
