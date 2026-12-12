@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { Button, StatusMessage, textScaleOptions, type TextScale } from '@park-golf/ui';
 import { SceneView } from './SceneView';
 import { shouldIgnoreAimShortcut, shouldIgnorePlayShortcut } from './keyboardPlay';
@@ -34,64 +34,47 @@ export function App() {
     document.documentElement.style.setProperty('--pg-text-scale', String(textScale));
   }, [textScale]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (shouldIgnoreAimShortcut(event.target)) {
-        return;
-      }
-      if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        setPlay((current) =>
-          current.phase === 'ready'
-            ? { ...current, headingRad: rotateHeading(current.headingRad, -0.06) }
-            : current,
-        );
-      }
-      if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        setPlay((current) =>
-          current.phase === 'ready'
-            ? { ...current, headingRad: rotateHeading(current.headingRad, 0.06) }
-            : current,
-        );
-      }
-      if (event.key === 'ArrowUp' || event.key === ']') {
-        event.preventDefault();
-        setPlay((current) =>
-          current.phase === 'ready'
-            ? { ...current, power: clampPower(current.power + 0.05) }
-            : current,
-        );
-      }
-      if (event.key === 'ArrowDown' || event.key === '[') {
-        event.preventDefault();
-        setPlay((current) =>
-          current.phase === 'ready'
-            ? { ...current, power: clampPower(current.power - 0.05) }
-            : current,
-        );
-      }
-      if (event.key === ' ' || event.key === 'Enter') {
-        if (shouldIgnorePlayShortcut(event.target)) {
-          return;
-        }
-        event.preventDefault();
-        setPlay((current) => {
-          const resolution = beginShot(current);
-          if (resolution === null) {
-            return current;
-          }
-          window.setTimeout(() => {
-            setPlay((moving) => finishShot(moving, resolution.landing));
-          }, reducedMotion ? 120 : resolution.flightMs);
-          return resolution.next;
-        });
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [reducedMotion]);
+  const onPlayKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+    if (shouldIgnoreAimShortcut(event.target)) {
+      return;
+    }
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      setPlay((current) =>
+        current.phase === 'ready'
+          ? { ...current, headingRad: rotateHeading(current.headingRad, -0.06) }
+          : current,
+      );
+    }
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      setPlay((current) =>
+        current.phase === 'ready'
+          ? { ...current, headingRad: rotateHeading(current.headingRad, 0.06) }
+          : current,
+      );
+    }
+    if (event.key === 'ArrowUp' || event.key === ']') {
+      event.preventDefault();
+      setPlay((current) =>
+        current.phase === 'ready'
+          ? { ...current, power: clampPower(current.power + 0.05) }
+          : current,
+      );
+    }
+    if (event.key === 'ArrowDown' || event.key === '[') {
+      event.preventDefault();
+      setPlay((current) =>
+        current.phase === 'ready'
+          ? { ...current, power: clampPower(current.power - 0.05) }
+          : current,
+      );
+    }
+    if ((event.key === ' ' || event.key === 'Enter') && !shouldIgnorePlayShortcut(event.target)) {
+      event.preventDefault();
+      if (!event.repeat) fireShot();
+    }
+  };
 
   const headingDeg = useMemo(() => Math.round((play.headingRad * 180) / Math.PI), [play.headingRad]);
   const powerPercent = Math.round(play.power * 100);
@@ -134,7 +117,7 @@ export function App() {
         </label>
       </header>
 
-      <div className="prototype-stage">
+      <section className="prototype-stage" aria-label="플레이 영역" tabIndex={0} onKeyDown={onPlayKeyDown}>
         <SceneView play={play} reducedMotion={reducedMotion} />
 
         <aside className="hud pg-panel" aria-label="플레이 조작">
@@ -223,7 +206,7 @@ export function App() {
             키보드: ← → 조준, ↑ ↓ 세기, 플레이 영역 Space/Enter 샷(버튼 포커스 시 해당 버튼만)
           </p>
         </aside>
-      </div>
+      </section>
     </div>
   );
 }

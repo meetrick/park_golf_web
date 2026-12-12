@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  isPlayScreenShortcutAllowed,
   shouldIgnoreAimShortcut,
   shouldIgnorePlayShortcut,
 } from '../src/keyboardPlay';
@@ -26,13 +25,7 @@ describe('플레이 단축키 포커스 가드', () => {
     expect(shouldIgnoreAimShortcut(null)).toBe(false);
   });
 
-  it('플레이 화면에서만 단축키를 허용한다', () => {
-    expect(isPlayScreenShortcutAllowed('play')).toBe(true);
-    expect(isPlayScreenShortcutAllowed('scorecard')).toBe(false);
-    expect(isPlayScreenShortcutAllowed('results')).toBe(false);
-  });
-
-  it('일반 문서 포커스에서는 샷 단축키를 허용한다', () => {
+  it('플레이 영역의 일반 요소는 컨트롤 가드에서 제외한다', () => {
     const body = {
       closest: () => null,
     } as unknown as Element;

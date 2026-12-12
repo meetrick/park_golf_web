@@ -21,8 +21,3 @@ export function shouldIgnoreAimShortcut(target: EventTarget | null): boolean {
   }
   return Boolean(target.closest('input, select, textarea, [contenteditable="true"]'));
 }
-
-/** 플레이 화면이 아니면 샷·조준 단축키를 쓰지 않는다. */
-export function isPlayScreenShortcutAllowed(screen: string): boolean {
-  return screen === 'play';
-}
