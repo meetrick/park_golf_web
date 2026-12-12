@@ -9,6 +9,7 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "@park-golf/contracts": "workspace:*",
     "three": "0.182.0"
   },
   "devDependencies": {

@@ -13,3 +13,8 @@ export {
   type SoftTreeOptions,
   type TeeMarkerOptions,
 } from './proceduralAssets';
+export {
+  createPracticeHeightGrid,
+  createTerrainMeshFromHeightGrid,
+  type TerrainMeshOptions,
+} from './terrain';

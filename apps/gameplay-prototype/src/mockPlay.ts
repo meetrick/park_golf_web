@@ -17,16 +17,17 @@ export interface MockPlayState {
   readonly statusText: string;
 }
 
-export const CUP_POSITION = { x: 0, y: 0, z: -35 } as const;
-export const TEE_POSITION = { x: 0, y: 0.043, z: 0 } as const;
+/** 연습 HeightGrid 기준 티·컵 (-Z 전방). */
+export const CUP_POSITION = { x: 0, y: 0, z: -46 } as const;
+export const TEE_POSITION = { x: 0, y: 0.043, z: -2 } as const;
 
-const MAX_SHOT_DISTANCE_M = 42;
+const MAX_SHOT_DISTANCE_M = 48;
 
 export function createInitialPlayState(): MockPlayState {
   return {
     phase: 'ready',
     headingRad: 0,
-    power: 0.45,
+    power: 0.55,
     strokes: 0,
     ball: { ...TEE_POSITION },
     statusText: '방향을 맞춘 뒤 세기를 고르고 샷을 누르세요.',
@@ -71,7 +72,7 @@ export function distanceToCup(ball: MockBall): number {
 }
 
 export function isHoled(ball: MockBall): boolean {
-  return distanceToCup(ball) <= 0.55;
+  return distanceToCup(ball) <= 0.7;
 }
 
 export interface ShotResolution {

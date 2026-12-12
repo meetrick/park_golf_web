@@ -13,9 +13,11 @@ import {
 } from 'three';
 import {
   createFlagstick,
+  createPracticeHeightGrid,
   createSoftBall,
   createSoftTree,
   createTeeMarker,
+  createTerrainMeshFromHeightGrid,
   disposeObject3D,
   renderPalette,
 } from '@park-golf/renderer';
@@ -46,25 +48,23 @@ export function SceneView({ play, reducedMotion }: SceneViewProps) {
     scene.background = new Color(renderPalette.sky);
 
     const camera = new PerspectiveCamera(42, 1, 0.1, 200);
-    camera.position.set(0, 8, 14);
+    camera.position.set(0, 10, 12);
 
     const renderer = new WebGLRenderer({ antialias: true, alpha: false });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     host.appendChild(renderer.domElement);
 
-    const ground = new Mesh(
-      new PlaneGeometry(80, 80),
-      new MeshStandardMaterial({ color: renderPalette.fairway, roughness: 0.95 }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    scene.add(ground);
+    const terrain = createTerrainMeshFromHeightGrid(createPracticeHeightGrid(), {
+      surface: 'fairway',
+    });
+    scene.add(terrain);
 
     const green = new Mesh(
-      new PlaneGeometry(10, 10),
+      new PlaneGeometry(8, 8),
       new MeshStandardMaterial({ color: renderPalette.green, roughness: 0.92 }),
     );
     green.rotation.x = -Math.PI / 2;
-    green.position.set(CUP_POSITION.x, 0.01, CUP_POSITION.z);
+    green.position.set(CUP_POSITION.x, 0.02, CUP_POSITION.z);
     scene.add(green);
 
     const tee = createTeeMarker();
@@ -76,11 +76,11 @@ export function SceneView({ play, reducedMotion }: SceneViewProps) {
     scene.add(flag);
 
     const treeLeft = createSoftTree();
-    treeLeft.position.set(-8, 0, -18);
+    treeLeft.position.set(-10, 0, -24);
     scene.add(treeLeft);
 
     const treeRight = createSoftTree({ foliageRadiusM: 1.1 });
-    treeRight.position.set(9, 0, -22);
+    treeRight.position.set(11, 0, -30);
     scene.add(treeRight);
 
     const ball = createSoftBall();
@@ -117,9 +117,9 @@ export function SceneView({ play, reducedMotion }: SceneViewProps) {
       const direction = headingToDirection(current.headingRad);
       const lookX = current.ball.x + direction.x * 8;
       const lookZ = current.ball.z + direction.z * 8;
-      const camX = current.ball.x - direction.x * 10;
-      const camZ = current.ball.z - direction.z * 10;
-      const camY = 6.5 + current.power * 1.5;
+      const camX = current.ball.x - direction.x * 11;
+      const camZ = current.ball.z - direction.z * 11;
+      const camY = 7 + current.power * 1.5;
 
       if (reducedRef.current) {
         camera.position.set(camX, camY, camZ);
@@ -144,9 +144,8 @@ export function SceneView({ play, reducedMotion }: SceneViewProps) {
       disposeObject3D(treeLeft);
       disposeObject3D(treeRight);
       disposeObject3D(tee);
-      ground.geometry.dispose();
+      disposeObject3D(terrain);
       green.geometry.dispose();
-      (ground.material as MeshStandardMaterial).dispose();
       (green.material as MeshStandardMaterial).dispose();
       renderer.dispose();
       host.removeChild(renderer.domElement);
