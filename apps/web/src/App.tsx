@@ -3,6 +3,7 @@ import { Button, StatusMessage } from '@park-golf/ui';
 import {
   createDemoCourse,
   createDemoHole,
+  type CharacterPose,
   type CourseCameraMode,
 } from '@park-golf/renderer';
 import { CourseCanvas } from './CourseCanvas';
@@ -16,8 +17,19 @@ import {
   statusTone,
   toBallState,
   type PlayBall,
+  type PlayPhase,
   type PlayState,
 } from './playState';
+
+function poseFromPhase(phase: PlayPhase): CharacterPose {
+  if (phase === 'moving') {
+    return 'shot';
+  }
+  if (phase === 'holed') {
+    return 'holed';
+  }
+  return 'idle';
+}
 
 const course = createDemoCourse();
 const hole = createDemoHole();
@@ -164,10 +176,16 @@ export function App() {
             ball={toBallState(displayBall, play.phase)}
             cameraMode={cameraMode}
             headingRad={play.headingRad}
+            characterPose={poseFromPhase(play.phase)}
+            reducedMotion={reducedMotion}
           />
         </div>
 
         <aside className="hud pg-panel" aria-label="플레이 조작">
+          <p className="hint" role="status">
+            캐릭터 포즈: {poseFromPhase(play.phase)}
+            {reducedMotion ? ' · 모션 감소' : ''}
+          </p>
           <dl className="hud-stats">
             <div>
               <dt>타수</dt>
