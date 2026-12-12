@@ -13,6 +13,26 @@
   gap: var(--pg-space-3);
 }
 
+.app-header-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--pg-space-4);
+  align-items: end;
+}
+
+.scale-label select {
+  display: block;
+  margin-top: var(--pg-space-2);
+  min-height: var(--pg-touch-min);
+  min-width: 7rem;
+  padding: 0 var(--pg-space-3);
+  border: 2px solid var(--pg-color-earth);
+  border-radius: var(--pg-radius-control);
+  background: var(--pg-color-surface);
+  font: inherit;
+}
+
 .app-header h1 {
   margin: 0;
   font-size: calc(var(--pg-font-display) * var(--pg-text-scale));
