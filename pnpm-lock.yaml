@@ -66,9 +66,21 @@ importers:
       '@park-golf/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@park-golf/course-engine':
+        specifier: workspace:*
+        version: link:../../packages/course-engine
+      '@park-golf/game-engine':
+        specifier: workspace:*
+        version: link:../../packages/game-engine
+      '@park-golf/physics-engine':
+        specifier: workspace:*
+        version: link:../../packages/physics-engine
       '@park-golf/renderer':
         specifier: workspace:*
         version: link:../../packages/renderer
+      '@park-golf/rule-engine':
+        specifier: workspace:*
+        version: link:../../packages/rule-engine
       '@park-golf/ui':
         specifier: workspace:*
         version: link:../../packages/ui

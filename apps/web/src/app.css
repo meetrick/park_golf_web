@@ -13,13 +13,6 @@
   gap: var(--pg-space-3);
 }
 
-.eyebrow {
-  margin: 0 0 var(--pg-space-2);
-  color: var(--pg-color-muted);
-  font-size: calc(var(--pg-font-caption) * var(--pg-text-scale));
-  font-weight: 700;
-}
-
 .app-header h1 {
   margin: 0;
   font-size: calc(var(--pg-font-display) * var(--pg-text-scale));

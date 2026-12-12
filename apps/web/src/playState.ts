@@ -1,45 +1,40 @@
-import type { BallState, HoleDefinition, Vec3 } from '@park-golf/contracts';
+import type { BallState, HoleDefinition, ShotInput, Vec3 } from '@park-golf/contracts';
+import { createScorecard, recordScoreDecision, type ScorecardState } from '@park-golf/game-engine';
+import {
+  BALL_RADIUS_M,
+  simulateGroundShot,
+  type GroundShotEnvironment,
+  type GroundShotResult,
+} from '@park-golf/physics-engine';
+import { adjudicateShot } from '@park-golf/rule-engine';
 
-/** apps/web 조작용 모의 샷 상태. 물리 엔진 연동 전 UX 검증용이다. */
-
-export type PlayPhase = 'ready' | 'moving' | 'holed';
-
-export interface PlayBall {
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
-}
+export type PlayPhase = 'ready' | 'moving' | 'holed' | 'paused';
 
 export interface PlayState {
   readonly phase: PlayPhase;
   readonly headingRad: number;
   readonly power: number;
-  readonly strokes: number;
-  readonly ball: PlayBall;
+  readonly mode: ShotInput['mode'];
+  readonly score: ScorecardState;
+  readonly ball: BallState;
   readonly statusText: string;
-  readonly inputLocked: boolean;
-}
-
-const MAX_SHOT_DISTANCE_M = 48;
-
-export function vecToBall(position: Vec3): PlayBall {
-  return { x: position.x, y: position.y, z: position.z };
+  readonly pendingShot: GroundShotResult | null;
 }
 
 export function createInitialPlayState(hole: HoleDefinition): PlayState {
-  const headingRad = Math.atan2(
-    hole.cup.positionM.x - hole.teeM.x,
-    -(hole.cup.positionM.z - hole.teeM.z),
-  );
-
   return {
     phase: 'ready',
-    headingRad,
+    headingRad: Math.atan2(hole.cup.positionM.x - hole.teeM.x, hole.teeM.z - hole.cup.positionM.z),
     power: 0.55,
-    strokes: 0,
-    ball: vecToBall(hole.teeM),
-    statusText: '방향을 맞춘 뒤 세기를 고르고 샷을 누르세요.',
-    inputLocked: false,
+    mode: 'stroke',
+    score: createScorecard('local-player', [hole.id]),
+    ball: {
+      phase: 'at-rest',
+      positionM: { ...hole.teeM, y: hole.teeM.y + BALL_RADIUS_M },
+      velocityMps: { x: 0, y: 0, z: 0 },
+    },
+    statusText: '방향과 세기를 고른 뒤 샷을 하세요.',
+    pendingShot: null,
   };
 }
 
@@ -48,118 +43,58 @@ export function clampPower(power: number): number {
 }
 
 export function rotateHeading(headingRad: number, deltaRad: number): number {
-  const next = headingRad + deltaRad;
-  const twoPi = Math.PI * 2;
-  return ((next % twoPi) + twoPi) % twoPi;
+  const turn = 2 * Math.PI;
+  return ((headingRad + deltaRad) % turn + turn) % turn;
 }
 
-export function headingToDirection(headingRad: number): { x: number; z: number } {
-  return {
-    x: Math.sin(headingRad),
-    z: -Math.cos(headingRad),
-  };
-}
-
-export function projectShotLanding(
-  ball: PlayBall,
-  headingRad: number,
-  power: number,
-): PlayBall {
-  const direction = headingToDirection(headingRad);
-  const distance = clampPower(power) * MAX_SHOT_DISTANCE_M;
-  return {
-    x: ball.x + direction.x * distance,
-    y: 0.043,
-    z: ball.z + direction.z * distance,
-  };
-}
-
-export function distanceToCup(ball: PlayBall, cup: Vec3): number {
+function distanceToCup(ball: Vec3, cup: Vec3): number {
   return Math.hypot(ball.x - cup.x, ball.z - cup.z);
 }
 
-export function isHoled(ball: PlayBall, cup: Vec3, radiusM: number): boolean {
-  return distanceToCup(ball, cup) <= Math.max(0.7, radiusM * 6);
-}
-
-export interface ShotResolution {
-  readonly next: PlayState;
-  readonly landing: PlayBall;
-  readonly flightMs: number;
-}
-
-export function beginShot(state: PlayState): ShotResolution | null {
-  if (state.phase !== 'ready' || state.inputLocked) {
-    return null;
-  }
-
-  const landing = projectShotLanding(state.ball, state.headingRad, state.power);
-  const flightMs = 700 + state.power * 900;
-
-  return {
-    flightMs,
-    landing,
-    next: {
-      ...state,
-      phase: 'moving',
-      strokes: state.strokes + 1,
-      statusText: '공이 움직이는 중입니다.',
-      inputLocked: true,
-    },
-  };
+export function beginShot(state: PlayState, environment: GroundShotEnvironment): PlayState {
+  if (state.phase !== 'ready') return state;
+  const shot = simulateGroundShot(environment, state.ball, {
+    shotId: `shot-${state.score.recordedEventIds.length + 1}`,
+    playerId: state.score.scorecard.playerId,
+    holeId: environment.holeId,
+    mode: state.mode,
+    headingRad: state.headingRad,
+    power: state.power,
+  });
+  return { ...state, phase: 'moving', pendingShot: shot, statusText: '공이 움직이는 중입니다.' };
 }
 
 export function finishShot(
   state: PlayState,
-  landing: PlayBall,
-  hole: HoleDefinition,
+  shot: GroundShotResult,
+  environment: GroundShotEnvironment,
 ): PlayState {
-  if (state.phase !== 'moving') {
-    return state;
-  }
+  if (state.pendingShot !== shot) return state;
+  const crossed = shot.endReason === 'boundary';
+  const decision = adjudicateShot({
+    kind: 'stroke',
+    motion: shot,
+    boundary: crossed
+      ? { kind: 'practice-exit', returnPositionM: state.ball.positionM }
+      : { kind: 'inside' },
+  }, { cupPositionM: environment.cup.positionM, clubLengthM: 0.86, candidates: [] });
 
-  if (isHoled(landing, hole.cup.positionM, hole.cup.radiusM)) {
-    return {
-      ...state,
-      phase: 'holed',
-      ball: {
-        x: hole.cup.positionM.x,
-        y: hole.cup.positionM.y,
-        z: hole.cup.positionM.z,
-      },
-      statusText: `홀인! 타수 ${state.strokes}타`,
-      inputLocked: true,
-    };
-  }
+  const score = recordScoreDecision(state.score, { eventId: shot.shotId, holeId: environment.holeId, decision });
+  const relocation = decision.ruleEvents.find((event) => event.type === 'ball-relocated');
+  const ball = relocation ? { ...state.ball, positionM: relocation.positionM } : shot.ball;
+  const next = { ...state, score, ball, pendingShot: null } satisfies PlayState;
 
+  if (decision.status === 'holed') {
+    return { ...next, phase: 'holed', statusText: `홀인! ${score.scorecard.holes[0]?.strokes ?? 0}타입니다.` };
+  }
+  if (decision.status !== 'ready') {
+    return { ...next, phase: 'paused', statusText: '샷을 확정하지 못했습니다. 다시 시작할 수 있습니다.' };
+  }
   return {
-    ...state,
+    ...next,
     phase: 'ready',
-    ball: landing,
-    statusText: `공이 멈췄습니다. 컵까지 약 ${distanceToCup(landing, hole.cup.positionM).toFixed(1)}m`,
-    inputLocked: false,
+    statusText: crossed
+      ? '연습 경계를 벗어나 이전 위치로 돌아왔습니다. 1타가 기록됐습니다.'
+      : `공이 멈췄습니다. 컵까지 ${distanceToCup(ball.positionM, environment.cup.positionM).toFixed(1)}m입니다.`,
   };
-}
-
-export function toBallState(ball: PlayBall, phase: PlayPhase): BallState {
-  const mapped = phase === 'moving' ? 'in-motion' : phase === 'holed' ? 'holed' : 'at-rest';
-  return {
-    positionM: { x: ball.x, y: ball.y, z: ball.z },
-    velocityMps: { x: 0, y: 0, z: 0 },
-    phase: mapped,
-  };
-}
-
-export function interpolateBall(from: PlayBall, to: PlayBall, t: number): PlayBall {
-  const clamped = Math.min(1, Math.max(0, t));
-  const ease = 1 - (1 - clamped) ** 2;
-  return {
-    x: from.x + (to.x - from.x) * ease,
-    y: from.y + (to.y - from.y) * ease + Math.sin(ease * Math.PI) * 0.35,
-    z: from.z + (to.z - from.z) * ease,
-  };
-}
-
-export function statusTone(phase: PlayPhase): 'ready' | 'moving' | 'holed' {
-  return phase;
 }

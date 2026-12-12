@@ -1,31 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
+import { createGroundShotEnvironment, TICKS_PER_SECOND } from '@park-golf/physics-engine';
+import type { BallState } from '@park-golf/contracts';
+import type { CharacterPose, CourseCameraMode } from '@park-golf/renderer';
 import { Button, RoundResults, ScorecardPanel, StatusMessage } from '@park-golf/ui';
-import {
-  createDemoCourse,
-  createDemoHole,
-  type CharacterPose,
-  type CourseCameraMode,
-} from '@park-golf/renderer';
 import { CourseCanvas } from './CourseCanvas';
-import {
-  isPlayScreenShortcutAllowed,
-  shouldIgnoreAimShortcut,
-  shouldIgnorePlayShortcut,
-} from './keyboardPlay';
-import { createDemoScorecard } from './mockScorecard';
-import {
-  beginShot,
-  clampPower,
-  createInitialPlayState,
-  finishShot,
-  interpolateBall,
-  rotateHeading,
-  statusTone,
-  toBallState,
-  type PlayBall,
-  type PlayPhase,
-  type PlayState,
-} from './playState';
+import { shouldIgnoreAimShortcut, shouldIgnorePlayShortcut } from './keyboardPlay';
+import { beginShot, clampPower, createInitialPlayState, finishShot, rotateHeading, type PlayPhase } from './playState';
+import { practiceCourse as course, practiceHole as hole } from './practiceCourse';
 
 type AppScreen = 'play' | 'scorecard' | 'results';
 
@@ -39,8 +20,8 @@ function poseFromPhase(phase: PlayPhase): CharacterPose {
   return 'idle';
 }
 
-const course = createDemoCourse();
-const hole = createDemoHole();
+const environment = createGroundShotEnvironment(hole);
+const degrees = Math.PI / 180;
 
 const cameraModes: ReadonlyArray<{ id: CourseCameraMode; label: string }> = [
   { id: 'shot', label: '샷 카메라' },
@@ -49,17 +30,11 @@ const cameraModes: ReadonlyArray<{ id: CourseCameraMode; label: string }> = [
 ];
 
 export function App() {
-  const [play, setPlay] = useState<PlayState>(() => createInitialPlayState(hole));
+  const [play, setPlay] = useState(() => createInitialPlayState(hole));
   const [cameraMode, setCameraMode] = useState<CourseCameraMode>('shot');
   const [reducedMotion, setReducedMotion] = useState(false);
-  const [displayBall, setDisplayBall] = useState<PlayBall>(() => createInitialPlayState(hole).ball);
+  const [displayBall, setDisplayBall] = useState<BallState | null>(null);
   const [screen, setScreen] = useState<AppScreen>('play');
-  const shotTokenRef = useRef(0);
-  const reducedMotionRef = useRef(reducedMotion);
-  const cameraModeRef = useRef(cameraMode);
-  reducedMotionRef.current = reducedMotion;
-  cameraModeRef.current = cameraMode;
-  const scorecard = createDemoScorecard(play);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -69,111 +44,67 @@ export function App() {
     return () => media.removeEventListener('change', sync);
   }, []);
 
+  const shot = play.pendingShot;
   useEffect(() => {
-    setDisplayBall(play.ball);
-  }, [play.ball, play.phase]);
+    if (!shot) return;
 
-  const canAim = play.phase === 'ready' && !play.inputLocked;
+    let startedAt: number | undefined;
+    let frameId: number;
+    const durationMs = reducedMotion ? 0 : Math.min(4000, shot.elapsedTicks * 1000 / TICKS_PER_SECOND);
+    const tick = (now: number): void => {
+      startedAt ??= now;
+      const progress = durationMs === 0 ? 1 : Math.min(1, (now - startedAt) / durationMs);
+      if (progress < 1) {
+        setDisplayBall(shot.frames[Math.floor(progress * shot.elapsedTicks)] ?? shot.ball);
+        frameId = window.requestAnimationFrame(tick);
+        return;
+      }
+      setDisplayBall(null);
+      setPlay((current) => finishShot(current, shot, environment));
+    };
+    frameId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [shot, reducedMotion]);
+
+  const canAim = play.phase === 'ready';
   const powerPercent = Math.round(play.power * 100);
-  const headingDeg = Math.round((play.headingRad * 180) / Math.PI);
+  const headingDeg = Math.round(rotateHeading(play.headingRad, 0) / degrees) % 360;
+  const scorecard = play.score.scorecard;
 
   const runShot = (): void => {
-    setPlay((current) => {
-      const resolution = beginShot(current);
-      if (resolution === null) {
-        return current;
-      }
-
-      const token = shotTokenRef.current + 1;
-      shotTokenRef.current = token;
-      const origin = current.ball;
-      const duration = reducedMotionRef.current ? 120 : resolution.flightMs;
-      const startedAt = performance.now();
-
-      const tick = (now: number): void => {
-        if (shotTokenRef.current !== token) {
-          return;
-        }
-        const progress = Math.min(1, (now - startedAt) / duration);
-        setDisplayBall(interpolateBall(origin, resolution.landing, progress));
-        if (progress < 1) {
-          window.requestAnimationFrame(tick);
-          return;
-        }
-        setPlay((moving) => finishShot(moving, resolution.landing, hole));
-      };
-
-      window.requestAnimationFrame(tick);
-      if (cameraModeRef.current === 'shot') {
-        setCameraMode('follow');
-      }
-      return resolution.next;
-    });
+    if (!canAim) return;
+    setPlay((current) => beginShot(current, environment));
+    if (cameraMode === 'shot') setCameraMode('follow');
   };
 
-  const runShotRef = useRef(runShot);
-  runShotRef.current = runShot;
-  const screenRef = useRef(screen);
-  screenRef.current = screen;
+  const adjustHeading = (change: number): void => {
+    setPlay((current) => current.phase === 'ready'
+      ? { ...current, headingRad: rotateHeading(current.headingRad, change * degrees) }
+      : current);
+  };
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (!isPlayScreenShortcutAllowed(screenRef.current)) {
-        return;
-      }
-      if (shouldIgnoreAimShortcut(event.target)) {
-        return;
-      }
-      if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        setPlay((current) =>
-          current.phase === 'ready' && !current.inputLocked
-            ? { ...current, headingRad: rotateHeading(current.headingRad, -0.06) }
-            : current,
-        );
-      }
-      if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        setPlay((current) =>
-          current.phase === 'ready' && !current.inputLocked
-            ? { ...current, headingRad: rotateHeading(current.headingRad, 0.06) }
-            : current,
-        );
-      }
-      if (event.key === 'ArrowUp' || event.key === ']') {
-        event.preventDefault();
-        setPlay((current) =>
-          current.phase === 'ready' && !current.inputLocked
-            ? { ...current, power: clampPower(current.power + 0.05) }
-            : current,
-        );
-      }
-      if (event.key === 'ArrowDown' || event.key === '[') {
-        event.preventDefault();
-        setPlay((current) =>
-          current.phase === 'ready' && !current.inputLocked
-            ? { ...current, power: clampPower(current.power - 0.05) }
-            : current,
-        );
-      }
-      if (event.key === ' ' || event.key === 'Enter') {
-        if (shouldIgnorePlayShortcut(event.target)) {
-          return;
-        }
-        event.preventDefault();
-        runShotRef.current();
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  const onPlayKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+    if (shouldIgnoreAimShortcut(event.target)) return;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      adjustHeading(event.key === 'ArrowLeft' ? -1 : 1);
+    }
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === '[' || event.key === ']') {
+      event.preventDefault();
+      const change = event.key === 'ArrowUp' || event.key === ']' ? 0.05 : -0.05;
+      setPlay((current) => current.phase === 'ready'
+        ? { ...current, power: clampPower(current.power + change) }
+        : current);
+    }
+    if ((event.key === ' ' || event.key === 'Enter') && !shouldIgnorePlayShortcut(event.target)) {
+      event.preventDefault();
+      if (!event.repeat) runShot();
+    }
+  };
 
   const reset = (): void => {
-    shotTokenRef.current += 1;
-    const initial = createInitialPlayState(hole);
-    setPlay(initial);
-    setDisplayBall(initial.ball);
+    setPlay(createInitialPlayState(hole));
+    setDisplayBall(null);
     setCameraMode('shot');
     setScreen('play');
   };
@@ -188,13 +119,12 @@ export function App() {
     <div className="app-shell">
       <header className="app-header pg-panel">
         <div>
-          <p className="eyebrow">모바일 플레이 조작</p>
           <h1>파크골프 웹</h1>
           <p className="lede">
-            {course.name} · {hole.id} · Par {hole.par} · 터치와 키보드로 샷을 해보세요.
+            {course.name} · 기준 타수 {hole.par}타
           </p>
         </div>
-        <StatusMessage status={statusTone(play.phase)}>{play.statusText}</StatusMessage>
+        <StatusMessage status={play.phase === 'paused' ? 'error' : play.phase}>{play.statusText}</StatusMessage>
         <div className="control-row" role="navigation" aria-label="화면 전환">
           <Button
             variant={screen === 'play' ? 'primary' : 'secondary'}
@@ -223,7 +153,6 @@ export function App() {
       {screen === 'scorecard' ? (
         <section className="pg-panel score-screen" aria-label="스코어카드 화면">
           <ScorecardPanel scorecard={scorecard} />
-          <p className="hint">엔진(#20) 연동 전 모의 Scorecard입니다. 미완료 홀은 — 로 표시됩니다.</p>
           <Button variant="secondary" onClick={() => setScreen('play')}>
             플레이로 돌아가기
           </Button>
@@ -237,11 +166,11 @@ export function App() {
       ) : null}
 
       {screen === 'play' ? (
-        <div className="app-stage">
+        <section className="app-stage" aria-label="플레이 영역" tabIndex={0} onKeyDown={onPlayKeyDown}>
           <div className="canvas-host">
             <CourseCanvas
               hole={hole}
-              ball={toBallState(displayBall, play.phase)}
+              ball={play.phase === 'moving' ? displayBall ?? play.ball : play.ball}
               cameraMode={cameraMode}
               headingRad={play.headingRad}
               characterPose={poseFromPhase(play.phase)}
@@ -250,14 +179,10 @@ export function App() {
           </div>
 
           <aside className="hud pg-panel" aria-label="플레이 조작">
-            <p className="hint" role="status">
-              캐릭터 포즈: {poseFromPhase(play.phase)}
-              {reducedMotion ? ' · 모션 감소' : ''}
-            </p>
             <dl className="hud-stats">
               <div>
                 <dt>타수</dt>
-                <dd>{play.strokes}</dd>
+                <dd>{scorecard.holes[0]?.strokes ?? 0}</dd>
               </div>
               <div>
                 <dt>방향</dt>
@@ -274,12 +199,7 @@ export function App() {
                 variant="secondary"
                 disabled={!canAim}
                 aria-label="왼쪽으로 조준"
-                onClick={() =>
-                  setPlay((current) => ({
-                    ...current,
-                    headingRad: rotateHeading(current.headingRad, -0.08),
-                  }))
-                }
+                onClick={() => adjustHeading(-1)}
               >
                 왼쪽
               </Button>
@@ -287,16 +207,28 @@ export function App() {
                 variant="secondary"
                 disabled={!canAim}
                 aria-label="오른쪽으로 조준"
-                onClick={() =>
-                  setPlay((current) => ({
-                    ...current,
-                    headingRad: rotateHeading(current.headingRad, 0.08),
-                  }))
-                }
+                onClick={() => adjustHeading(1)}
               >
                 오른쪽
               </Button>
             </div>
+
+            <label className="pg-label" htmlFor="heading">샷 방향</label>
+            <input
+              id="heading"
+              className="pg-slider"
+              type="range"
+              min={0}
+              max={359}
+              step={1}
+              disabled={!canAim}
+              value={headingDeg}
+              aria-valuetext={`${headingDeg}도`}
+              onChange={(event) => {
+                const headingRad = Number(event.target.value) * degrees;
+                setPlay((current) => ({ ...current, headingRad }));
+              }}
+            />
 
             <label className="pg-label" htmlFor="power">
               샷 세기
@@ -313,13 +245,30 @@ export function App() {
               aria-valuemin={5}
               aria-valuemax={100}
               aria-valuenow={powerPercent}
-              onChange={(event) =>
-                setPlay((current) => ({
-                  ...current,
-                  power: clampPower(Number(event.target.value) / 100),
-                }))
-              }
+              onChange={(event) => {
+                const power = clampPower(Number(event.target.value) / 100);
+                setPlay((current) => ({ ...current, power }));
+              }}
             />
+
+            <div className="control-row" role="group" aria-label="샷 방식">
+              <Button
+                variant={play.mode === 'stroke' ? 'primary' : 'secondary'}
+                aria-pressed={play.mode === 'stroke'}
+                disabled={!canAim}
+                onClick={() => setPlay((current) => ({ ...current, mode: 'stroke' }))}
+              >
+                일반 샷
+              </Button>
+              <Button
+                variant={play.mode === 'putt' ? 'primary' : 'secondary'}
+                aria-pressed={play.mode === 'putt'}
+                disabled={!canAim}
+                onClick={() => setPlay((current) => ({ ...current, mode: 'putt' }))}
+              >
+                퍼트
+              </Button>
+            </div>
 
             <div className="control-row">
               <Button disabled={!canAim} onClick={runShot}>
@@ -344,11 +293,10 @@ export function App() {
             </div>
 
             <p className="hint">
-              키보드: ← → 조준, ↑ ↓ 세기, 플레이 영역에서 Space/Enter 샷. 버튼에 포커스한 Enter는 해당 버튼만
-              동작합니다. 공 이동 중에는 입력이 잠깁니다.
+              플레이 영역에 포커스를 두고 ← →로 조준, ↑ ↓로 세기 조절, Space 또는 Enter로 샷을 합니다.
             </p>
           </aside>
-        </div>
+        </section>
       ) : null}
     </div>
   );
