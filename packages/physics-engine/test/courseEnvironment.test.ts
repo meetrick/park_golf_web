@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { HeightGrid, HoleDefinition } from '@park-golf/contracts';
-import { parseCourseJson } from '@park-golf/course-engine';
+import { parseCourseJson, sampleHeightGridAt } from '@park-golf/course-engine';
 import { describe, expect, it } from 'vitest';
 import { createGroundShotEnvironment, sampleHeightGrid, simulateGroundShot } from '../src';
 
@@ -23,6 +23,12 @@ describe('코스 지형 어댑터', () => {
       gradient: { x: 2, z: 3 },
     });
     expect(sampleHeightGrid(terrain, { x: 2, z: 2 }).heightM).toBe(8);
+    const outside = { x: -1, z: 3 };
+    expect(sampleHeightGrid(terrain, outside)).toEqual({
+      heightM: 4,
+      gradient: { x: 1, z: 2 },
+    });
+    expect(sampleHeightGridAt(terrain, outside)).toBe(4);
   });
 
   it('오목한 경기 경계를 벗어났다 돌아오는 샷의 첫 이탈 지점을 찾는다', () => {
