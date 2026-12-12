@@ -1,36 +1,12 @@
-import type { GroundPoint, HeightGrid, HoleDefinition } from '@park-golf/contracts';
-import { isPointInPolygon, sampleSurfaceAt } from '@park-golf/course-engine';
-import type { GroundObstacle, GroundSample, GroundShotEnvironment } from './groundShot';
+import type { GroundPoint, HoleDefinition } from '@park-golf/contracts';
+import {
+  isPointInPolygon,
+  sampleHeightGridWithGradient as sampleHeightGrid,
+  sampleSurfaceAt,
+} from '@park-golf/course-engine';
+import type { GroundObstacle, GroundShotEnvironment } from './groundShot';
 
-/** 렌더러의 격자 셀과 동일한 대각선으로 나눈 삼각형에서 높이와 경사를 구한다. */
-export function sampleHeightGrid(
-  grid: HeightGrid,
-  point: GroundPoint,
-): Pick<GroundSample, 'heightM' | 'gradient'> {
-  const x = Math.max(0, Math.min(grid.columns - 1, (point.x - grid.originM.x) / grid.spacingM));
-  const z = Math.max(0, Math.min(grid.rows - 1, (point.z - grid.originM.z) / grid.spacingM));
-  const col = Math.min(grid.columns - 2, Math.floor(x));
-  const row = Math.min(grid.rows - 2, Math.floor(z));
-
-  const cell = row * grid.columns + col;
-  const h00 = grid.heightsM[cell];
-  const h10 = grid.heightsM[cell + 1];
-  const h01 = grid.heightsM[cell + grid.columns];
-  const h11 = grid.heightsM[cell + grid.columns + 1];
-  if (h00 === undefined || h10 === undefined || h01 === undefined || h11 === undefined) {
-    throw new RangeError('지형 높이 격자에서 셀 꼭짓점을 찾을 수 없습니다.');
-  }
-
-  const u = x - col;
-  const v = z - row;
-  const upper = u + v > 1;
-  const riseX = upper ? h11 - h01 : h10 - h00;
-  const riseZ = upper ? h11 - h10 : h01 - h00;
-  return {
-    heightM: upper ? h11 - (1 - u) * riseX - (1 - v) * riseZ : h00 + u * riseX + v * riseZ,
-    gradient: { x: riseX / grid.spacingM, z: riseZ / grid.spacingM },
-  };
-}
+export { sampleHeightGrid };
 
 function firstExitFraction(
   boundary: readonly GroundPoint[],
