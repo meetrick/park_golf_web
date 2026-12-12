@@ -88,6 +88,12 @@ importers:
         specifier: workspace:*
         version: link:../contracts
 
+  packages/online-service:
+    dependencies:
+      '@park-golf/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
   packages/renderer:
     dependencies:
       '@park-golf/contracts':
