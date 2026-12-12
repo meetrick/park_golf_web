@@ -18,3 +18,18 @@ export {
   createTerrainMeshFromHeightGrid,
   type TerrainMeshOptions,
 } from './terrain';
+export {
+  CourseScene,
+  ballStateAt,
+  createCourseScene,
+  type CourseCameraMode,
+  type CourseSceneOptions,
+} from './courseScene';
+export { createDemoCourse, createDemoHole } from './demoHole';
+export {
+  applyCharacterPose,
+  createSoftCharacter,
+  getCharacterPose,
+  type CharacterPose,
+  type SoftCharacterOptions,
+} from './character';

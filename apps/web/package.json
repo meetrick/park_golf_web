@@ -7,15 +7,24 @@
     "dev": "vite",
     "typecheck": "tsc -p tsconfig.json",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "@park-golf/contracts": "workspace:*",
+    "@park-golf/renderer": "workspace:*",
+    "@park-golf/ui": "workspace:*",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "three": "0.182.0"
   },
   "devDependencies": {
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "vite": "8.4.2"
+    "@types/three": "0.182.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
   }
 }
+
