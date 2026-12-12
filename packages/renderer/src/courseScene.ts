@@ -13,6 +13,11 @@ import {
 } from 'three';
 import { renderPalette } from './palette';
 import {
+  applyCharacterPose,
+  createSoftCharacter,
+  type CharacterPose,
+} from './character';
+import {
   createFlagstick,
   createSoftBall,
   createSoftTree,
@@ -29,6 +34,8 @@ export interface CourseSceneOptions {
   readonly ball: BallState;
   readonly cameraMode?: CourseCameraMode;
   readonly pixelRatio?: number;
+  readonly characterPose?: CharacterPose;
+  readonly reducedMotion?: boolean;
 }
 
 function toVector3(value: Vec3): Vector3 {
@@ -56,14 +63,19 @@ export class CourseScene {
 
   private readonly root = new Group();
   private readonly ballMesh: Mesh;
+  private readonly character: Group;
   private readonly disposables: Array<Group | Mesh> = [];
   private cameraMode: CourseCameraMode;
   private animationId = 0;
   private disposed = false;
   private headingRad = 0;
+  private reducedMotion: boolean;
+  private characterPose: CharacterPose;
 
   constructor(options: CourseSceneOptions) {
     this.cameraMode = options.cameraMode ?? 'shot';
+    this.reducedMotion = options.reducedMotion ?? false;
+    this.characterPose = options.characterPose ?? 'idle';
     this.scene = new Scene();
     this.scene.background = new Color(renderPalette.sky);
     this.scene.add(this.root);
@@ -122,10 +134,21 @@ export class CourseScene {
     this.root.add(this.ballMesh);
     this.disposables.push(this.ballMesh);
 
+    this.character = createSoftCharacter();
+    this.character.position.set(
+      options.hole.teeM.x - 0.7,
+      sampleTerrainHeight(options.hole, options.hole.teeM.x - 0.7, options.hole.teeM.z + 0.4),
+      options.hole.teeM.z + 0.4,
+    );
+    this.root.add(this.character);
+    this.disposables.push(this.character);
+    applyCharacterPose(this.character, this.characterPose, true);
+
     this.headingRad = Math.atan2(
       options.hole.cup.positionM.x - options.hole.teeM.x,
       -(options.hole.cup.positionM.z - options.hole.teeM.z),
     );
+    this.character.rotation.y = this.headingRad;
 
     this.updateBall(options.ball);
     this.resize();
@@ -149,6 +172,16 @@ export class CourseScene {
 
   setHeadingRad(headingRad: number): void {
     this.headingRad = headingRad;
+    this.character.rotation.y = headingRad;
+  }
+
+  setReducedMotion(reducedMotion: boolean): void {
+    this.reducedMotion = reducedMotion;
+  }
+
+  setCharacterPose(pose: CharacterPose): void {
+    this.characterPose = pose;
+    applyCharacterPose(this.character, pose, this.reducedMotion);
   }
 
   updateBall(ball: BallState): void {
@@ -157,6 +190,7 @@ export class CourseScene {
       const speed = Math.hypot(ball.velocityMps.x, ball.velocityMps.z);
       if (speed > 0.05) {
         this.headingRad = Math.atan2(ball.velocityMps.x, -ball.velocityMps.z);
+        this.character.rotation.y = this.headingRad;
       }
     }
   }
@@ -194,6 +228,7 @@ export class CourseScene {
     if (this.disposed) {
       return;
     }
+    applyCharacterPose(this.character, this.characterPose, this.reducedMotion);
     this.applyCamera();
     this.renderer.render(this.scene, this.camera);
     this.animationId = window.requestAnimationFrame(this.frame);
