@@ -82,6 +82,12 @@ importers:
 
   packages/contracts: {}
 
+  packages/physics-engine:
+    dependencies:
+      '@park-golf/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
   packages/renderer:
     dependencies:
       '@park-golf/contracts':
