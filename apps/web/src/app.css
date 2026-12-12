@@ -29,6 +29,18 @@
   min-width: 0;
 }
 
+.app-header-options {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: var(--pg-space-3);
+}
+
+.app-header-options .scale-label {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .scale-label select {
   display: block;
   box-sizing: border-box;
@@ -36,7 +48,7 @@
   max-width: 100%;
   margin-top: var(--pg-space-2);
   min-height: var(--pg-touch-min);
-  min-width: 7rem;
+  max-width: 100%;
   padding: 0 var(--pg-space-3);
   border: 2px solid var(--pg-color-earth);
   border-radius: var(--pg-radius-control);

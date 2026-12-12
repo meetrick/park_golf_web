@@ -1,5 +1,5 @@
-import type { BallState, HoleDefinition, ShotInput, Vec3 } from '@park-golf/contracts';
-import { createScorecard, recordScoreDecision, type ScorecardState } from '@park-golf/game-engine';
+import type { BallState, CourseDefinition, ShotInput, Vec3 } from '@park-golf/contracts';
+import { advanceRound, createRound, recordScoreDecision, type RoundProgress } from '@park-golf/game-engine';
 import {
   BALL_RADIUS_M,
   simulateGroundShot,
@@ -15,19 +15,25 @@ export interface PlayState {
   readonly headingRad: number;
   readonly power: number;
   readonly mode: ShotInput['mode'];
-  readonly score: ScorecardState;
+  readonly round: RoundProgress;
   readonly ball: BallState;
   readonly statusText: string;
   readonly pendingShot: GroundShotResult | null;
 }
 
-export function createInitialPlayState(hole: HoleDefinition): PlayState {
+export function createInitialPlayState(
+  course: CourseDefinition,
+  round = createRound('local-player', course.holes.map(({ id }) => id)),
+): PlayState {
+  const hole = course.holes[round.currentHoleIndex];
+  if (!hole) throw new RangeError('현재 홀의 코스 데이터가 없습니다.');
+
   return {
     phase: 'ready',
     headingRad: Math.atan2(hole.cup.positionM.x - hole.teeM.x, hole.teeM.z - hole.cup.positionM.z),
     power: 0.55,
     mode: 'stroke',
-    score: createScorecard('local-player', [hole.id]),
+    round,
     ball: {
       phase: 'at-rest',
       positionM: { ...hole.teeM, y: hole.teeM.y + BALL_RADIUS_M },
@@ -36,6 +42,11 @@ export function createInitialPlayState(hole: HoleDefinition): PlayState {
     statusText: '방향과 세기를 고른 뒤 샷을 하세요.',
     pendingShot: null,
   };
+}
+
+export function goToNextHole(course: CourseDefinition, play: PlayState): PlayState {
+  const round = advanceRound(play.round);
+  return round ? createInitialPlayState(course, round) : play;
 }
 
 export function clampPower(power: number): number {
@@ -54,8 +65,8 @@ function distanceToCup(ball: Vec3, cup: Vec3): number {
 export function beginShot(state: PlayState, environment: GroundShotEnvironment): PlayState {
   if (state.phase !== 'ready') return state;
   const shot = simulateGroundShot(environment, state.ball, {
-    shotId: `shot-${state.score.recordedEventIds.length + 1}`,
-    playerId: state.score.scorecard.playerId,
+    shotId: `shot-${state.round.score.recordedEventIds.length + 1}`,
+    playerId: state.round.score.scorecard.playerId,
     holeId: environment.holeId,
     mode: state.mode,
     headingRad: state.headingRad,
@@ -79,13 +90,13 @@ export function finishShot(
       : { kind: 'inside' },
   }, { cupPositionM: environment.cup.positionM, clubLengthM: 0.86, candidates: [] });
 
-  const score = recordScoreDecision(state.score, { eventId: shot.shotId, holeId: environment.holeId, decision });
+  const score = recordScoreDecision(state.round.score, { eventId: shot.shotId, holeId: environment.holeId, decision });
   const relocation = decision.ruleEvents.find((event) => event.type === 'ball-relocated');
   const ball = relocation ? { ...state.ball, positionM: relocation.positionM } : shot.ball;
-  const next = { ...state, score, ball, pendingShot: null } satisfies PlayState;
+  const next = { ...state, round: { ...state.round, score }, ball, pendingShot: null } satisfies PlayState;
 
   if (decision.status === 'holed') {
-    return { ...next, phase: 'holed', statusText: `홀인! ${score.scorecard.holes[0]?.strokes ?? 0}타입니다.` };
+    return { ...next, phase: 'holed', statusText: `홀인! ${score.scorecard.holes[state.round.currentHoleIndex]?.strokes ?? 0}타입니다.` };
   }
   if (decision.status !== 'ready') {
     return { ...next, phase: 'paused', statusText: '샷을 확정하지 못했습니다. 다시 시작할 수 있습니다.' };
