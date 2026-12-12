@@ -1,0 +1,14 @@
+{
+  "name": "@park-golf/game-engine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@park-golf/contracts": "workspace:*",
+    "@park-golf/rule-engine": "workspace:*"
+  }
+}
