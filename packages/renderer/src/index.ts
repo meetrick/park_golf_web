@@ -34,3 +34,10 @@ export {
   type CharacterPose,
   type SoftCharacterOptions,
 } from './character';
+export {
+  CHARACTER_STANCE_BACK_M,
+  CHARACTER_STANCE_SIDE_M,
+  stanceBesideBall,
+  stanceBesideTee,
+  type StanceXZ,
+} from './characterStance';

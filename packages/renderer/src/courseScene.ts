@@ -18,6 +18,7 @@ import {
   createSoftCharacter,
   type CharacterPose,
 } from './character';
+import { stanceBesideBall } from './characterStance';
 import {
   createFlagstick,
   createSoftBall,
@@ -61,6 +62,8 @@ export class CourseScene {
   private readonly root = new Group();
   private readonly ballMesh: Mesh;
   private readonly character: Group;
+  private readonly characterTarget = new Vector3();
+  private readonly hole: HoleDefinition;
   private readonly disposables: Array<Group | Mesh> = [];
   private cameraMode: CourseCameraMode;
   private animationId = 0;
@@ -68,11 +71,14 @@ export class CourseScene {
   private headingRad = 0;
   private reducedMotion: boolean;
   private characterPose: CharacterPose;
+  private ballPhase: BallState['phase'];
 
   constructor(options: CourseSceneOptions) {
+    this.hole = options.hole;
     this.cameraMode = options.cameraMode ?? 'shot';
     this.reducedMotion = options.reducedMotion ?? false;
     this.characterPose = options.characterPose ?? 'idle';
+    this.ballPhase = options.ball.phase;
     this.scene = new Scene();
     this.scene.background = new Color(renderPalette.sky);
     this.scene.add(this.root);
@@ -133,11 +139,6 @@ export class CourseScene {
     this.disposables.push(this.ballMesh);
 
     this.character = createSoftCharacter();
-    this.character.position.set(
-      options.hole.teeM.x - 0.7,
-      sampleTerrainHeight(options.hole, options.hole.teeM.x - 0.7, options.hole.teeM.z + 0.4),
-      options.hole.teeM.z + 0.4,
-    );
     this.root.add(this.character);
     this.disposables.push(this.character);
     applyCharacterPose(this.character, this.characterPose, true);
@@ -149,6 +150,7 @@ export class CourseScene {
     this.character.rotation.y = this.headingRad;
 
     this.updateBall(options.ball);
+    this.snapCharacterToStance();
     this.resize();
   }
 
@@ -171,6 +173,9 @@ export class CourseScene {
   setHeadingRad(headingRad: number): void {
     this.headingRad = headingRad;
     this.character.rotation.y = headingRad;
+    if (this.ballPhase !== 'in-motion') {
+      this.refreshCharacterStanceTarget();
+    }
   }
 
   setReducedMotion(reducedMotion: boolean): void {
@@ -184,13 +189,16 @@ export class CourseScene {
 
   updateBall(ball: BallState): void {
     this.ballMesh.position.set(ball.positionM.x, ball.positionM.y, ball.positionM.z);
+    this.ballPhase = ball.phase;
     if (ball.phase === 'in-motion') {
       const speed = Math.hypot(ball.velocityMps.x, ball.velocityMps.z);
       if (speed > 0.05) {
         this.headingRad = Math.atan2(ball.velocityMps.x, -ball.velocityMps.z);
         this.character.rotation.y = this.headingRad;
       }
+      return;
     }
+    this.refreshCharacterStanceTarget();
   }
 
   resize(width?: number, height?: number): void {
@@ -227,10 +235,30 @@ export class CourseScene {
       return;
     }
     applyCharacterPose(this.character, this.characterPose, this.reducedMotion);
+    this.stepCharacterTowardStance();
     this.applyCamera();
     this.renderer.render(this.scene, this.camera);
     this.animationId = window.requestAnimationFrame(this.frame);
   };
+
+  private refreshCharacterStanceTarget(): void {
+    const stance = stanceBesideBall(this.ballMesh.position, this.headingRad);
+    const y = sampleTerrainHeight(this.hole, stance.x, stance.z);
+    this.characterTarget.set(stance.x, y, stance.z);
+  }
+
+  private snapCharacterToStance(): void {
+    this.refreshCharacterStanceTarget();
+    this.character.position.copy(this.characterTarget);
+  }
+
+  private stepCharacterTowardStance(): void {
+    if (this.reducedMotion) {
+      this.character.position.copy(this.characterTarget);
+      return;
+    }
+    this.character.position.lerp(this.characterTarget, 0.14);
+  }
 
   private applyCamera(): void {
     const ball = this.ballMesh.position;
