@@ -106,6 +106,9 @@ importers:
       '@park-golf/game-engine':
         specifier: workspace:*
         version: link:../../packages/game-engine
+      '@park-golf/online-service':
+        specifier: workspace:*
+        version: link:../../packages/online-service
       '@park-golf/physics-engine':
         specifier: workspace:*
         version: link:../../packages/physics-engine

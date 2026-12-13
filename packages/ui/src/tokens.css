@@ -158,3 +158,35 @@ body {
   font-size: var(--pg-font-caption);
   font-weight: 600;
 }
+
+/* 프로필 accessibilityPreset=high-contrast 및 수동 고대비 */
+:root[data-pg-contrast='high'] {
+  --pg-color-ink: #000000;
+  --pg-color-muted: #142018;
+  --pg-color-surface: #ffffff;
+  --pg-color-grass-deep: #083220;
+  --pg-color-grass: #0f5a32;
+  --pg-color-fairway: #c8e6b0;
+  --pg-color-sky: #dceaf6;
+  --pg-color-earth: #3a2a1c;
+  --pg-color-ball: #ffffff;
+  --pg-color-flag: #b00000;
+  --pg-color-danger: #8a0000;
+  --pg-color-focus: #0033cc;
+  background: linear-gradient(180deg, #dceaf6 0%, #ffffff 45%, #e8f2e4 100%);
+}
+
+:root[data-pg-contrast='high'] .pg-panel {
+  background: #ffffff;
+  border: 2px solid var(--pg-color-ink);
+  box-shadow: none;
+}
+
+:root[data-pg-contrast='high'] .pg-button {
+  border-color: var(--pg-color-ink);
+}
+
+:root[data-pg-contrast='high'] .pg-button--secondary {
+  background: #ffffff;
+  border-width: 2px;
+}

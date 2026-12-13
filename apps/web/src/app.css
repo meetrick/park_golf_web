@@ -76,6 +76,31 @@
   font-size: var(--pg-font-caption);
 }
 
+.account-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pg-space-3);
+  min-width: 0;
+}
+
+.account-status {
+  margin: 0;
+  min-width: 0;
+  color: var(--pg-color-muted);
+  font-size: var(--pg-font-caption);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.account-error {
+  margin: 0;
+  color: var(--pg-color-danger);
+  font-size: var(--pg-font-caption);
+  font-weight: 700;
+}
+
 .app-stage {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem);
