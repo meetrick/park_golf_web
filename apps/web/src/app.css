@@ -5,6 +5,7 @@
   overflow-x: clip;
   display: grid;
   grid-template-rows: auto 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--pg-space-4);
   padding: var(--pg-space-4);
   padding-bottom: calc(var(--pg-space-4) + env(safe-area-inset-bottom, 0px));
@@ -29,6 +30,11 @@
   min-width: 0;
 }
 
+.app-header-top > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .app-header-options {
   display: flex;
   flex-wrap: wrap;
@@ -48,7 +54,7 @@
   max-width: 100%;
   margin-top: var(--pg-space-2);
   min-height: var(--pg-touch-min);
-  max-width: 100%;
+  min-width: 0;
   padding: 0 var(--pg-space-3);
   border: 2px solid var(--pg-color-earth);
   border-radius: var(--pg-radius-control);
@@ -131,7 +137,7 @@
 
 .control-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--pg-space-2);
   min-width: 0;
 }
@@ -161,6 +167,10 @@
 @media (max-width: 900px) {
   .app-stage {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-header .control-row .pg-button {
+    padding-inline: var(--pg-space-1);
   }
 
   .canvas-host {

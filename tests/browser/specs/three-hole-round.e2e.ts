@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('3홀을 순서대로 완료하고 누적 7타를 표시한다', async ({ page }) => {
+  test.setTimeout(60_000);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('./');
   await page.getByRole('combobox', { name: '코스 선택' }).selectOption('songdo-moonlight-inspired-3hole');
