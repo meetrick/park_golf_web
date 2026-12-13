@@ -9,8 +9,10 @@ import {
   createCourseHoleCatalog,
   createFirebaseEmulatorAuthAdapter,
   createFirebaseEmulatorLeaderboardBackend,
+  createFirebaseEmulatorMatchBackend,
   createLeaderboardService,
   createLocalEmulatorConfig,
+  createOnlineMatchService,
   createOptionalAuthService,
 } from '../src';
 
@@ -583,5 +585,221 @@ describe.runIf(RUN_LIVE_EMULATOR && process.env.RUN_FIREBASE_SEED_TESTS === '1')
         }
       }
     }, 15_000);
+  },
+);
+
+describe.runIf(RUN_LIVE_EMULATOR)(
+  '로컬 Firebase Emulator Auth + Firestore + RTDB 온라인 매치 실연동 검증 (#30)',
+  () => {
+    it('비공개 매치·초대·권한·턴·중복 샷·재접속 및 RTDB presence 규칙을 에뮬레이터에서 통과한다', async () => {
+      const practiceCourse = JSON.parse(
+        readFileSync(
+          resolve(import.meta.dirname, '../../../content/courses/practice-1hole.json'),
+          'utf8',
+        ),
+      ) as CourseDefinition;
+
+      const config = createLocalEmulatorConfig({ projectId: 'demo-park-golf-web' });
+      const courseCatalog = createCourseHoleCatalog([practiceCourse]);
+      const ruleset: RulesetVersion = { id: 'kpga-standard', version: '2026.1' };
+
+      const authAdapter = createFirebaseEmulatorAuthAdapter(config);
+      const matchBackend = createFirebaseEmulatorMatchBackend(config);
+      const matchService = createOnlineMatchService({
+        backend: matchBackend,
+        courseCatalog,
+      });
+
+      const authHost = createOptionalAuthService({ adapter: authAdapter });
+      const authGuest = createOptionalAuthService({ adapter: authAdapter });
+      const authOutsider = createOptionalAuthService({ adapter: authAdapter });
+
+      const host = await authHost.signIn({ provider: 'anonymous', displayName: '매치방장' });
+      const playerB = await authGuest.signIn({ provider: 'anonymous', displayName: '매치참가자' });
+      const outsider = await authOutsider.signIn({ provider: 'anonymous', displayName: '외부인' });
+      if (!host.ok || !playerB.ok || !outsider.ok) throw new Error('signIn failed');
+
+      // 1. 비공개 매치 생성 및 초대 참가
+      const created = await matchService.createPrivateMatch(host.value.idToken, {
+        course: practiceCourse.ref,
+        ruleset,
+        inviteCode: 'EMU30A',
+      });
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+      const { matchId, inviteCode } = created.value;
+
+      const badInvite = await matchService.joinPrivateMatch(outsider.value.idToken, {
+        matchId,
+        inviteCode: 'WRONG9',
+      });
+      expect(badInvite.ok).toBe(false);
+      if (!badInvite.ok) expect(badInvite.code).toBe('INVALID_INVITE_CODE');
+
+      const joined = await matchService.joinPrivateMatch(playerB.value.idToken, {
+        matchId,
+        inviteCode,
+      });
+      expect(joined.ok).toBe(true);
+
+      const started = await matchService.startMatch(host.value.idToken, matchId);
+      expect(started.ok).toBe(true);
+      if (!started.ok) return;
+
+      // 2. 실제 Firestore/RTDB Rules 권한 검증: 비참가자 조회·presence 차단 및 클라이언트 직접 쓰기 403 차단
+      const outsiderReconnect = await matchService.reconnectMatch(outsider.value.idToken, {
+        matchId,
+        afterSequence: 0,
+        checkpoint: null,
+      });
+      expect(outsiderReconnect.ok).toBe(false);
+      if (!outsiderReconnect.ok) expect(outsiderReconnect.code).toBe('NOT_A_MEMBER');
+
+      const outsiderPresenceWrite = await matchService.updatePresence(outsider.value.idToken, matchId, {
+        online: true,
+        lastSeen: Date.now(),
+      });
+      expect(outsiderPresenceWrite.ok).toBe(false);
+      if (!outsiderPresenceWrite.ok) expect(outsiderPresenceWrite.code).toBe('NOT_A_MEMBER');
+
+      const directWrite = await matchBackend.attemptClientDirectMatchWrite(
+        host.value.idToken,
+        matchId,
+        { status: 'completed' },
+      );
+      expect(directWrite.ok).toBe(false);
+      expect(directWrite.code).toBe('FORBIDDEN_CLIENT_WRITE');
+
+      // 검증된 참가자는 RTDB presence 갱신·조회 허용
+      const nowMs = Date.now();
+      const hostPresence = await matchService.updatePresence(host.value.idToken, matchId, {
+        online: true,
+        lastSeen: nowMs,
+      });
+      expect(hostPresence.ok).toBe(true);
+
+      const presenceRead = await matchService.readPresence(playerB.value.idToken, matchId);
+      expect(presenceRead.ok).toBe(true);
+      if (presenceRead.ok) {
+        expect(presenceRead.value[host.value.uid]?.online).toBe(true);
+      }
+
+      // 3. 잘못된 턴 거부 + 방장 샷 수락(부동소수점 heading/power 보존) + 중복/충돌 검증
+      const wrongTurn = await matchService.submitMatchShot(playerB.value.idToken, {
+        schemaVersion: 1,
+        matchId,
+        eventId: 'emu-wrong-turn',
+        afterSequence: 1,
+        shot: {
+          shotId: 'emu-shot-wrong',
+          playerId: playerB.value.uid,
+          holeId: 'practice-hole-1',
+          mode: 'stroke',
+          headingRad: 0,
+          power: 0.5,
+        },
+      });
+      expect(wrongTurn.ok).toBe(false);
+      if (!wrongTurn.ok) expect(wrongTurn.code).toBe('wrong-turn');
+
+      const hostShotReq = {
+        schemaVersion: 1 as const,
+        matchId,
+        eventId: 'emu-evt-host-1',
+        afterSequence: 1,
+        shot: {
+          shotId: 'emu-shot-host-1',
+          playerId: host.value.uid,
+          holeId: 'practice-hole-1',
+          mode: 'stroke' as const,
+          headingRad: 0.15,
+          power: 0.72,
+        },
+      };
+      const hostAccepted = await matchService.submitMatchShot(host.value.idToken, hostShotReq);
+      expect(hostAccepted.ok && hostAccepted.status === 'accepted' && hostAccepted.event.sequence === 2).toBe(true);
+      if (!hostAccepted.ok) return;
+      const checkpointSeq2 = hostAccepted.state;
+
+      const hostDup = await matchService.submitMatchShot(host.value.idToken, hostShotReq);
+      expect(hostDup.ok && hostDup.status === 'duplicate' && hostDup.event.sequence === 2).toBe(true);
+
+      const hostConflict = await matchService.submitMatchShot(host.value.idToken, {
+        ...hostShotReq,
+        shot: { ...hostShotReq.shot, power: 0.99 },
+      });
+      expect(hostConflict.ok).toBe(false);
+      if (!hostConflict.ok) expect(hostConflict.code).toBe('id-conflict');
+
+      // 4. 서버 샷 결과 반영(홀인 -> playerB 차례) 후 타순이 넘어가도 이전 샷 재시도는 duplicate
+      const resHost = await matchService.recordServerShotResolution({
+        matchId,
+        eventId: 'emu-res-host-1',
+        followUpEventId: 'emu-turn-b',
+        result: {
+          shotId: 'emu-shot-host-1',
+          ball: { phase: 'holed', positionM: { x: 0, y: 0.05, z: -45 }, velocityMps: { x: 0, y: 0, z: 0 } },
+          elapsedTicks: 80,
+          physicsEvents: [{ tick: 80, type: 'ball-holed' }],
+          ruleEvents: [],
+        },
+      });
+      expect(resHost.ok).toBe(true);
+
+      const lateDup = await matchService.submitMatchShot(host.value.idToken, hostShotReq);
+      expect(lateDup.ok && lateDup.status === 'duplicate' && lateDup.event.sequence === 2).toBe(true);
+
+      // 5. playerB 샷 수락(seq 5) -> 서버 홀인 확정(seq 6) + match-completed(seq 7)
+      const bAccepted = await matchService.submitMatchShot(playerB.value.idToken, {
+        schemaVersion: 1,
+        matchId,
+        eventId: 'emu-evt-b-1',
+        afterSequence: 4,
+        shot: {
+          shotId: 'emu-shot-b-1',
+          playerId: playerB.value.uid,
+          holeId: 'practice-hole-1',
+          mode: 'stroke',
+          headingRad: 0.05,
+          power: 0.68,
+        },
+      });
+      expect(bAccepted.ok && bAccepted.event.sequence === 5).toBe(true);
+
+      const resB = await matchService.recordServerShotResolution({
+        matchId,
+        eventId: 'emu-res-b-1',
+        followUpEventId: 'emu-match-done',
+        result: {
+          shotId: 'emu-shot-b-1',
+          ball: { phase: 'holed', positionM: { x: 0, y: 0.05, z: -45 }, velocityMps: { x: 0, y: 0, z: 0 } },
+          elapsedTicks: 85,
+          physicsEvents: [{ tick: 85, type: 'ball-holed' }],
+          ruleEvents: [],
+        },
+      });
+      expect(resB.ok && resB.value.status === 'completed').toBe(true);
+
+      // 6. 재접속: 전체 재생(seq 0)과 체크포인트 증분 재생(seq 2)이 동일한 완료 상태(seq 7)를 복원
+      const fullReplay = await matchService.reconnectMatch(playerB.value.idToken, {
+        matchId,
+        afterSequence: 0,
+        checkpoint: null,
+      });
+      const incReplay = await matchService.reconnectMatch(host.value.idToken, {
+        matchId,
+        afterSequence: 2,
+        checkpoint: checkpointSeq2,
+      });
+      expect(fullReplay.ok).toBe(true);
+      expect(incReplay.ok).toBe(true);
+      if (fullReplay.ok && incReplay.ok) {
+        expect(fullReplay.value.events).toHaveLength(7);
+        expect(incReplay.value.events).toHaveLength(5);
+        expect(incReplay.value.state).toEqual(fullReplay.value.state);
+        expect(fullReplay.value.state?.lastSequence).toBe(7);
+        expect(fullReplay.value.state?.turn).toBeNull();
+      }
+    }, 20_000);
   },
 );
