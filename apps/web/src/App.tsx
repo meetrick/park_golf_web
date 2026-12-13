@@ -2,6 +2,12 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createGroundShotEnvironment, TICKS_PER_SECOND } from '@park-golf/physics-engine';
 import type { BallState } from '@park-golf/contracts';
 import { advanceRound } from '@park-golf/game-engine';
+import {
+  createInMemoryAuthAdapter,
+  createOptionalAuthService,
+  type AccessibilityPreset,
+  type AuthSession,
+} from '@park-golf/online-service';
 import type { CharacterPose, CourseCameraMode } from '@park-golf/renderer';
 import {
   Button,
@@ -11,6 +17,11 @@ import {
   textScaleOptions,
   type TextScale,
 } from '@park-golf/ui';
+import {
+  accessibilityPresetOptions,
+  applyAccessibilityAppearance,
+  applyContrastMode,
+} from './accessibilityAppearance';
 import { CourseCanvas } from './CourseCanvas';
 import { shouldIgnoreAimShortcut, shouldIgnorePlayShortcut } from './keyboardPlay';
 import { beginShot, clampPower, createInitialPlayState, finishShot, goToNextHole, rotateHeading, type PlayPhase } from './playState';
@@ -49,6 +60,13 @@ export function App() {
   const [displayBall, setDisplayBall] = useState<BallState | null>(null);
   const [screen, setScreen] = useState<AppScreen>('play');
   const [textScale, setTextScale] = useState<TextScale>(1);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authMessage, setAuthMessage] = useState<string | null>(null);
+  const authService = useMemo(
+    () => createOptionalAuthService({ adapter: createInMemoryAuthAdapter() }),
+    [],
+  );
+  const [session, setSession] = useState<AuthSession>(() => authService.getSession());
   const playAreaRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -62,6 +80,49 @@ export function App() {
   useEffect(() => {
     applyTextScale(document.documentElement, textScale);
   }, [textScale]);
+
+  const signInAnonymously = async (): Promise<void> => {
+    setAuthBusy(true);
+    setAuthMessage(null);
+    const result = await authService.signIn({
+      provider: 'anonymous',
+      displayName: '플레이어',
+      preferredLanguage: 'ko',
+      accessibilityPreset: 'default',
+    });
+    setAuthBusy(false);
+    if (!result.ok) {
+      setAuthMessage(result.message);
+      return;
+    }
+    setSession(result.value);
+    const appearance = applyAccessibilityAppearance(
+      document.documentElement,
+      result.value.profile.accessibilityPreset,
+    );
+    setTextScale(appearance.textScale);
+  };
+
+  const signOut = (): void => {
+    setSession(authService.signOut());
+    setAuthMessage(null);
+    applyContrastMode(document.documentElement, 'normal');
+  };
+
+  const changeAccessibilityPreset = async (preset: AccessibilityPreset): Promise<void> => {
+    if (!session.isAuthenticated) return;
+    setAuthBusy(true);
+    setAuthMessage(null);
+    const updated = await authService.updateProfile(session.uid, { accessibilityPreset: preset });
+    setAuthBusy(false);
+    if (!updated.ok) {
+      setAuthMessage(updated.message);
+      return;
+    }
+    setSession({ ...session, profile: updated.value });
+    const appearance = applyAccessibilityAppearance(document.documentElement, preset);
+    setTextScale(appearance.textScale);
+  };
 
   useEffect(() => {
     if (screen !== 'play') return;
@@ -198,8 +259,48 @@ export function App() {
                 ))}
               </select>
             </label>
+            {session.isAuthenticated ? (
+              <label className="pg-label scale-label">
+                접근성 프리셋
+                <select
+                  aria-label="접근성 프리셋"
+                  value={session.profile.accessibilityPreset}
+                  disabled={authBusy}
+                  onChange={(event) => {
+                    void changeAccessibilityPreset(event.target.value as AccessibilityPreset);
+                  }}
+                >
+                  {accessibilityPresetOptions.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
           </div>
         </div>
+        <div className="account-row" aria-label="계정">
+          <p className="account-status">
+            {session.isAuthenticated
+              ? `${session.profile.displayName} · 로그인됨`
+              : '게스트 · 로그인 없이 플레이 가능'}
+          </p>
+          {session.isAuthenticated ? (
+            <Button variant="secondary" disabled={authBusy} onClick={signOut}>
+              로그아웃
+            </Button>
+          ) : (
+            <Button variant="secondary" disabled={authBusy} onClick={() => void signInAnonymously()}>
+              익명 로그인
+            </Button>
+          )}
+        </div>
+        {authMessage ? (
+          <p className="account-error" role="alert">
+            {authMessage}
+          </p>
+        ) : null}
         <StatusMessage status={play.phase === 'paused' ? 'error' : play.phase}>{play.statusText}</StatusMessage>
         <div className="control-row" role="navigation" aria-label="화면 전환">
           <Button

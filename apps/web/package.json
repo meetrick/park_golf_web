@@ -14,6 +14,7 @@
     "@park-golf/contracts": "workspace:*",
     "@park-golf/course-engine": "workspace:*",
     "@park-golf/game-engine": "workspace:*",
+    "@park-golf/online-service": "workspace:*",
     "@park-golf/physics-engine": "workspace:*",
     "@park-golf/renderer": "workspace:*",
     "@park-golf/rule-engine": "workspace:*",
