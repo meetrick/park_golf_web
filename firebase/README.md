@@ -27,11 +27,11 @@ npx -y firebase-tools@13.35.1 emulators:start --config firebase/firebase.json --
 node firebase/seed/load-seed.mjs
 ```
 
-3. `@park-golf/online-service`의 Auth + Firestore Rules + 트랜잭션 실연동 통합 테스트를 실행합니다.
+3. `@park-golf/online-service`의 Auth + Firestore Rules + 트랜잭션 + 시드 정합성 실연동 통합 테스트를 실행합니다.
 
 ```bash
 npx -y firebase-tools@13.35.1 emulators:exec --config firebase/firebase.json --project demo-park-golf-web --only auth,firestore,database \
-  "node firebase/seed/load-seed.mjs && RUN_FIREBASE_EMULATOR_TESTS=1 pnpm exec vitest run packages/online-service/test/firebaseEmulator.integration.test.ts"
+  "node firebase/seed/load-seed.mjs && RUN_FIREBASE_EMULATOR_TESTS=1 RUN_FIREBASE_SEED_TESTS=1 pnpm exec vitest run packages/online-service/test/firebaseEmulator.integration.test.ts"
 ```
 
 ## 포함된 구성 파일

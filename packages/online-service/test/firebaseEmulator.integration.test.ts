@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -466,8 +467,9 @@ describe.runIf(RUN_LIVE_EMULATOR && process.env.RUN_FIREBASE_SEED_TESTS === '1')
       const auth = createOptionalAuthService({
         adapter: createFirebaseEmulatorAuthAdapter(config),
       });
+      const backend = createFirebaseEmulatorLeaderboardBackend(config);
       const leaderboard = createLeaderboardService({
-        backend: createFirebaseEmulatorLeaderboardBackend(config),
+        backend,
         courseCatalog,
       });
 
@@ -518,6 +520,68 @@ describe.runIf(RUN_LIVE_EMULATOR && process.env.RUN_FIREBASE_SEED_TESTS === '1')
       const dupRes = await leaderboard.submitVerifiedRound(login1.value.idToken, 'seed-songdo-p1');
       expect(dupRes.ok && dupRes.status === 'duplicate').toBe(true);
       if (dupRes.ok) expect(dupRes.entry.bestStrokes).toBe(7);
+
+      // 사용자 프로필(고대비) 변경 및 1타 최고 기록 반영 후 load-seed.mjs 재적재 시 기존 데이터 보존 검증
+      const prefRes = await auth.updateProfile(login1.value.uid, {
+        displayName: '연습선수1-고대비',
+        accessibilityPreset: 'high-contrast',
+      });
+      expect(prefRes.ok).toBe(true);
+
+      const holeInOneId = `practice-hole-in-one-${Date.now()}`;
+      await backend.seedTrustedRound({
+        roundId: holeInOneId,
+        uid: login1.value.uid,
+        displayName: '연습선수1-고대비',
+        course: practiceCourse.ref,
+        ruleset,
+        scorecard: {
+          playerId: login1.value.uid,
+          holes: [{ holeId: 'practice-hole-1', strokes: 1, penalties: [], complete: true }],
+        },
+        submittedAt: '2026-12-13T01:00:00.000Z',
+        verification: {
+          status: 'verified',
+          verifiedBy: 'emulator-verifier',
+          verifiedAt: '2026-12-13T01:00:01.000Z',
+        },
+      });
+      const oneStrokeRes = await leaderboard.submitVerifiedRound(login1.value.idToken, holeInOneId);
+      expect(oneStrokeRes.ok && oneStrokeRes.status === 'recorded').toBe(true);
+      if (oneStrokeRes.ok) expect(oneStrokeRes.entry.bestStrokes).toBe(1);
+
+      // 시드 재적재 실행
+      execFileSync(
+        process.execPath,
+        [resolve(import.meta.dirname, '../../../firebase/seed/load-seed.mjs')],
+        { stdio: 'pipe' },
+      );
+
+      // 재적재 후에도 고대비 프로필과 1타 최고 기록이 덮어쓰이지 않고 보존되어야 한다
+      auth.signOut();
+      const reloginAfterReseed = await auth.signIn({
+        provider: 'email',
+        email: 'demo1@parkgolf.local',
+        password: 'demo-password-1',
+        displayName: '무시될이름',
+      });
+      expect(reloginAfterReseed.ok).toBe(true);
+      if (reloginAfterReseed.ok) {
+        expect(reloginAfterReseed.value.profile.displayName).toBe('연습선수1-고대비');
+        expect(reloginAfterReseed.value.profile.accessibilityPreset).toBe('high-contrast');
+
+        const practiceAfterReseed = await leaderboard.listLeaderboard(
+          reloginAfterReseed.value.idToken,
+          { course: practiceCourse.ref, ruleset },
+        );
+        expect(practiceAfterReseed.ok).toBe(true);
+        if (practiceAfterReseed.ok) {
+          expect(
+            practiceAfterReseed.entries.find((e) => e.uid === reloginAfterReseed.value.uid)
+              ?.bestStrokes,
+          ).toBe(1);
+        }
+      }
     }, 15_000);
   },
 );
