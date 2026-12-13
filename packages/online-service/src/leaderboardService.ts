@@ -54,7 +54,20 @@ export type LeaderboardErrorCode =
   | 'UNKNOWN_COURSE'
   | 'UNVERIFIED_SCORE'
   | 'INCOMPLETE_SCORECARD'
-  | 'INVALID_SCORE_DATA';
+  | 'INVALID_SCORE_DATA'
+  | 'BACKEND_UNAVAILABLE';
+
+export type AtomicRoundCommitResult =
+  | {
+      readonly ok: true;
+      readonly status: 'recorded' | 'duplicate' | 'not-improved';
+      readonly record: StoredLeaderboardRecord;
+    }
+  | {
+      readonly ok: false;
+      readonly code: 'FORBIDDEN_UID_MISMATCH' | 'BACKEND_UNAVAILABLE';
+      readonly message: string;
+    };
 
 export type ScoreSubmissionResult =
   | {
@@ -110,10 +123,12 @@ export function createCourseHoleCatalog(
 export interface LeaderboardBackend {
   verifyIdToken(idToken: string): Promise<{ readonly ok: true; readonly uid: string } | { readonly ok: false; readonly message: string }>;
   getTrustedRound(roundId: string): Promise<ServerVerifiedRoundRecord | null>;
-  getProcessedRoundOwner(scopePath: string, roundId: string): Promise<string | null>;
-  markRoundProcessed(scopePath: string, roundId: string, uid: string): Promise<void>;
+  /**
+   * 처리 원장 확인·기록과 최고 기록 비교·갱신을 단일 원자 트랜잭션으로 수행한다.
+   * 커밋 실패 시 원장과 순위표 모두 반영되지 않아 동일 라운드 재시도가 안전하게 성공한다.
+   */
+  commitVerifiedRoundAtomically(candidate: StoredLeaderboardRecord): Promise<AtomicRoundCommitResult>;
   readTrustedEntries(scopePath: string): Promise<readonly StoredLeaderboardRecord[]>;
-  writeTrustedEntry(entryPath: string, record: StoredLeaderboardRecord): Promise<void>;
   listEntriesAsClient(
     idToken: string | null,
     scopePath: string,
@@ -343,34 +358,7 @@ export function createLeaderboardService(options: LeaderboardServiceOptions): Le
       const scopePath = buildLeaderboardScopePath(round.course, round.ruleset);
       const entryPath = buildLeaderboardEntryPath(round.course, round.ruleset, verifiedToken.uid);
 
-      const processedOwner = await backend.getProcessedRoundOwner(scopePath, normalizedRoundId);
-      if (processedOwner !== null) {
-        if (processedOwner !== verifiedToken.uid) {
-          return {
-            ok: false,
-            code: 'FORBIDDEN_UID_MISMATCH',
-            message: '다른 사용자가 이미 처리한 라운드 ID입니다.',
-          };
-        }
-        const entries = await backend.readTrustedEntries(scopePath);
-        const existingEntry = rankLeaderboardRecords(entries).find(
-          (entry) => entry.uid === verifiedToken.uid,
-        )!;
-        return { ok: true, status: 'duplicate', entry: existingEntry };
-      }
-
-      const currentEntries = await backend.readTrustedEntries(scopePath);
-      const previous = currentEntries.find((entry) => entry.uid === verifiedToken.uid);
-      await backend.markRoundProcessed(scopePath, normalizedRoundId, verifiedToken.uid);
-
-      if (previous && totals.grandTotal >= previous.bestStrokes) {
-        const existingEntry = rankLeaderboardRecords(currentEntries).find(
-          (entry) => entry.uid === verifiedToken.uid,
-        )!;
-        return { ok: true, status: 'not-improved', entry: existingEntry };
-      }
-
-      const nextRecord: StoredLeaderboardRecord = Object.freeze({
+      const candidateRecord: StoredLeaderboardRecord = Object.freeze({
         uid: verifiedToken.uid,
         displayName,
         bestStrokes: totals.grandTotal,
@@ -381,13 +369,24 @@ export function createLeaderboardService(options: LeaderboardServiceOptions): Le
         scopePath,
         entryPath,
       });
-      await backend.writeTrustedEntry(entryPath, nextRecord);
+
+      const commitResult = await backend.commitVerifiedRoundAtomically(candidateRecord);
+      if (!commitResult.ok) {
+        return commitResult;
+      }
 
       const updatedEntries = await backend.readTrustedEntries(scopePath);
-      const recordedEntry = rankLeaderboardRecords(updatedEntries).find(
+      const resolvedEntry = rankLeaderboardRecords(updatedEntries).find(
         (entry) => entry.uid === verifiedToken.uid,
-      )!;
-      return { ok: true, status: 'recorded', entry: recordedEntry };
+      );
+      if (!resolvedEntry) {
+        return {
+          ok: false,
+          code: 'BACKEND_UNAVAILABLE',
+          message: '순위표 항목을 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.',
+        };
+      }
+      return { ok: true, status: commitResult.status, entry: resolvedEntry };
     },
 
     async listLeaderboard(idToken, scope, options = {}) {
@@ -411,11 +410,12 @@ export function createLeaderboardService(options: LeaderboardServiceOptions): Le
 
 export interface InMemoryLeaderboardBackend extends LeaderboardBackend {
   seedTrustedRound(round: ServerVerifiedRoundRecord): void;
+  setFailNextCommit(shouldFail: boolean): void;
 }
 
 /**
  * 단위 테스트 전용 인메모리 LeaderboardBackend(테스트 더블).
- * 실제 Firebase Rules·인증 토큰 검증은 createFirebaseEmulatorLeaderboardBackend를 사용한다.
+ * 실제 Firebase Rules·인증 토큰·Firestore 트랜잭션 검증은 createFirebaseEmulatorLeaderboardBackend를 사용한다.
  */
 export function createInMemoryLeaderboardBackend(
   tokenVerifier: TokenVerifier,
@@ -423,10 +423,15 @@ export function createInMemoryLeaderboardBackend(
   const rounds = new Map<string, ServerVerifiedRoundRecord>();
   const entriesByScope = new Map<string, Map<string, StoredLeaderboardRecord>>();
   const processedByScope = new Map<string, Map<string, string>>();
+  let failNextCommit = false;
 
   return {
     seedTrustedRound(round) {
       rounds.set(round.roundId, round);
+    },
+
+    setFailNextCommit(shouldFail) {
+      failNextCommit = shouldFail;
     },
 
     async verifyIdToken(idToken) {
@@ -441,31 +446,62 @@ export function createInMemoryLeaderboardBackend(
       return rounds.get(roundId) ?? null;
     },
 
-    async getProcessedRoundOwner(scopePath, roundId) {
-      return processedByScope.get(scopePath)?.get(roundId) ?? null;
-    },
-
-    async markRoundProcessed(scopePath, roundId, uid) {
-      let map = processedByScope.get(scopePath);
-      if (!map) {
-        map = new Map();
-        processedByScope.set(scopePath, map);
+    async commitVerifiedRoundAtomically(candidate) {
+      if (failNextCommit) {
+        failNextCommit = false;
+        return {
+          ok: false,
+          code: 'BACKEND_UNAVAILABLE',
+          message: '일시적인 순위표 트랜잭션 커밋 오류가 발생했습니다.',
+        };
       }
-      map.set(roundId, uid);
+
+      let processedMap = processedByScope.get(candidate.scopePath);
+      if (!processedMap) {
+        processedMap = new Map();
+        processedByScope.set(candidate.scopePath, processedMap);
+      }
+
+      let entriesMap = entriesByScope.get(candidate.scopePath);
+      if (!entriesMap) {
+        entriesMap = new Map();
+        entriesByScope.set(candidate.scopePath, entriesMap);
+      }
+
+      const existingOwner = processedMap.get(candidate.roundId);
+      if (existingOwner !== undefined) {
+        if (existingOwner !== candidate.uid) {
+          return {
+            ok: false,
+            code: 'FORBIDDEN_UID_MISMATCH',
+            message: '다른 사용자가 이미 처리한 라운드 ID입니다.',
+          };
+        }
+        const existingEntry = entriesMap.get(candidate.uid);
+        if (!existingEntry) {
+          return {
+            ok: false,
+            code: 'BACKEND_UNAVAILABLE',
+            message: '기존 순위표 항목을 찾을 수 없습니다.',
+          };
+        }
+        return { ok: true, status: 'duplicate', record: existingEntry };
+      }
+
+      const previous = entriesMap.get(candidate.uid);
+      processedMap.set(candidate.roundId, candidate.uid);
+
+      if (previous && candidate.bestStrokes >= previous.bestStrokes) {
+        return { ok: true, status: 'not-improved', record: previous };
+      }
+
+      entriesMap.set(candidate.uid, candidate);
+      return { ok: true, status: 'recorded', record: candidate };
     },
 
     async readTrustedEntries(scopePath) {
       const map = entriesByScope.get(scopePath);
       return map ? [...map.values()] : [];
-    },
-
-    async writeTrustedEntry(entryPath, record) {
-      let map = entriesByScope.get(record.scopePath);
-      if (!map) {
-        map = new Map();
-        entriesByScope.set(record.scopePath, map);
-      }
-      map.set(record.uid, { ...record, entryPath });
     },
 
     async listEntriesAsClient(idToken, scopePath) {

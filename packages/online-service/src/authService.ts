@@ -181,9 +181,12 @@ export function createOptionalAuthService(
     },
 
     async signIn(request) {
-      const validated = validateUserProfileInput(request);
-      if (!validated.ok) {
-        return validated;
+      // 신규 계정 생성 또는 익명 로그인 시에는 인증 전에 프로필 입력을 사전 검증한다.
+      if (request.provider === 'anonymous' || request.createAccount) {
+        const precheck = validateUserProfileInput(request);
+        if (!precheck.ok) {
+          return precheck;
+        }
       }
 
       const authResult = await adapter.authenticate(request);
@@ -201,19 +204,31 @@ export function createOptionalAuthService(
         };
       }
 
-      const timestamp = now();
+      // 기존 프로필이 존재하면 저장된 설정(이름·언어·접근성)을 그대로 유지한다.
+      // PROFILE_NOT_FOUND일 때만 초기 프로필을 생성하며, 그 외 읽기 오류는 그대로 반환한다.
       const existing = await adapter.readProfile(idToken, uid);
-      const createdAt = existing.ok ? existing.value.createdAt : timestamp;
-
-      const written = await adapter.writeProfile(idToken, uid, {
-        displayName: validated.value.displayName,
-        preferredLanguage: validated.value.preferredLanguage,
-        accessibilityPreset: validated.value.accessibilityPreset,
-        createdAt,
-        updatedAt: timestamp,
-      });
-      if (!written.ok) {
-        return written;
+      let profile: UserProfile;
+      if (existing.ok) {
+        profile = existing.value;
+      } else if (existing.code === 'PROFILE_NOT_FOUND') {
+        const validated = validateUserProfileInput(request);
+        if (!validated.ok) {
+          return validated;
+        }
+        const timestamp = now();
+        const written = await adapter.writeProfile(idToken, uid, {
+          displayName: validated.value.displayName,
+          preferredLanguage: validated.value.preferredLanguage,
+          accessibilityPreset: validated.value.accessibilityPreset,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        });
+        if (!written.ok) {
+          return written;
+        }
+        profile = written.value;
+      } else {
+        return existing;
       }
 
       session = Object.freeze({
@@ -224,7 +239,7 @@ export function createOptionalAuthService(
         isAuthenticated: true,
         canPlaySinglePlayer: true,
         canSubmitLeaderboard: true,
-        profile: written.value,
+        profile,
       });
 
       return { ok: true, value: session };

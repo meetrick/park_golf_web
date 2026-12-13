@@ -9,6 +9,7 @@ import {
   type LocalEmulatorConfig,
 } from './emulatorConfig';
 import type {
+  AtomicRoundCommitResult,
   LeaderboardBackend,
   ServerVerifiedRoundRecord,
   StoredLeaderboardRecord,
@@ -291,6 +292,23 @@ export function createFirebaseEmulatorLeaderboardBackend(
   assertLocalEmulatorConfig(config);
   const authAdapter = createFirebaseEmulatorAuthAdapter(config, fetchImpl);
   const firestoreBase = buildFirestoreBaseUrl(config);
+  const documentNamePrefix = `projects/${config.projectId}/databases/(default)/documents`;
+  const MAX_TX_ATTEMPTS = 10;
+
+  async function rollbackTransaction(transaction: string): Promise<void> {
+    try {
+      await fetchImpl(`${firestoreBase}:rollback`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer owner',
+        },
+        body: JSON.stringify({ transaction }),
+      });
+    } catch {
+      // 롤백 실패는 무시하고 원래 오류를 우선 반환한다.
+    }
+  }
 
   return {
     async seedTrustedRound(round) {
@@ -336,38 +354,153 @@ export function createFirebaseEmulatorLeaderboardBackend(
       return fromFirestoreFields(doc.fields ?? {}) as unknown as ServerVerifiedRoundRecord;
     },
 
-    async getProcessedRoundOwner(scopePath, roundId) {
-      const res = await fetchImpl(
-        `${firestoreBase}/${scopePath}/processedRounds/${encodeURIComponent(roundId)}`,
-        {
-          method: 'GET',
-          headers: { Authorization: 'Bearer owner' },
-        },
-      );
-      if (res.status === 404) return null;
-      if (!res.ok) {
-        throw new Error(`중복 라운드 원장 조회 실패 (${res.status}): ${await res.text()}`);
-      }
-      const doc = (await res.json()) as FirestoreDocument;
-      const raw = fromFirestoreFields(doc.fields ?? {});
-      return typeof raw.uid === 'string' ? raw.uid : null;
-    },
+    async commitVerifiedRoundAtomically(candidate): Promise<AtomicRoundCommitResult> {
+      const processedPath = `${candidate.scopePath}/processedRounds/${encodeURIComponent(candidate.roundId)}`;
 
-    async markRoundProcessed(scopePath, roundId, uid) {
-      const res = await fetchImpl(
-        `${firestoreBase}/${scopePath}/processedRounds/${encodeURIComponent(roundId)}`,
-        {
-          method: 'PATCH',
+      for (let attempt = 0; attempt < MAX_TX_ATTEMPTS; attempt += 1) {
+        const beginRes = await fetchImpl(`${firestoreBase}:beginTransaction`, {
+          method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: 'Bearer owner',
           },
-          body: JSON.stringify({ fields: toFirestoreFields({ uid, roundId }) }),
-        },
-      );
-      if (!res.ok) {
-        throw new Error(`중복 라운드 원장 기록 실패 (${res.status}): ${await res.text()}`);
+          body: JSON.stringify({ options: { readWrite: {} } }),
+        });
+        if (!beginRes.ok) {
+          return {
+            ok: false,
+            code: 'BACKEND_UNAVAILABLE',
+            message: `Firestore 트랜잭션 시작 실패 (${beginRes.status}): ${await beginRes.text()}`,
+          };
+        }
+
+        const { transaction } = (await beginRes.json()) as { transaction?: string };
+        if (!transaction) {
+          return {
+            ok: false,
+            code: 'BACKEND_UNAVAILABLE',
+            message: 'Firestore 트랜잭션 토큰을 받지 못했습니다.',
+          };
+        }
+
+        const processedDocName = `${documentNamePrefix}/${processedPath}`;
+        const entryDocName = `${documentNamePrefix}/${candidate.entryPath}`;
+
+        const batchGetRes = await fetchImpl(`${firestoreBase}:batchGet`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer owner',
+          },
+          body: JSON.stringify({
+            documents: [processedDocName, entryDocName],
+            transaction,
+          }),
+        });
+
+        if (batchGetRes.status === 409) {
+          await rollbackTransaction(transaction);
+          continue;
+        }
+        if (!batchGetRes.ok) {
+          await rollbackTransaction(transaction);
+          return {
+            ok: false,
+            code: 'BACKEND_UNAVAILABLE',
+            message: `트랜잭션 batchGet 조회 실패 (${batchGetRes.status}): ${await batchGetRes.text()}`,
+          };
+        }
+
+        const batchResults = (await batchGetRes.json()) as Array<{
+          readonly found?: FirestoreDocument;
+          readonly missing?: string;
+        }>;
+        const processedDoc = batchResults.find((item) => item.found?.name === processedDocName)?.found ?? null;
+        const entryDoc = batchResults.find((item) => item.found?.name === entryDocName)?.found ?? null;
+        const existingEntry = entryDoc ? parseStoredEntry(entryDoc) : null;
+
+        if (processedDoc) {
+          const processedRaw = fromFirestoreFields(processedDoc.fields ?? {});
+          const processedOwner = typeof processedRaw.uid === 'string' ? processedRaw.uid : null;
+          await rollbackTransaction(transaction);
+
+          if (processedOwner !== candidate.uid) {
+            return {
+              ok: false,
+              code: 'FORBIDDEN_UID_MISMATCH',
+              message: '다른 사용자가 이미 처리한 라운드 ID입니다.',
+            };
+          }
+          if (!existingEntry) {
+            return {
+              ok: false,
+              code: 'BACKEND_UNAVAILABLE',
+              message: '기존 순위표 항목이 누락되었습니다.',
+            };
+          }
+          return { ok: true, status: 'duplicate', record: existingEntry };
+        }
+
+        const shouldUpdateEntry =
+          !existingEntry || candidate.bestStrokes < existingEntry.bestStrokes;
+
+        const writes: Array<{
+          readonly update: {
+            readonly name: string;
+            readonly fields: Record<string, FirestoreValue>;
+          };
+        }> = [
+          {
+            update: {
+              name: `${documentNamePrefix}/${processedPath}`,
+              fields: toFirestoreFields({ uid: candidate.uid, roundId: candidate.roundId }),
+            },
+          },
+        ];
+
+        if (shouldUpdateEntry) {
+          writes.push({
+            update: {
+              name: `${documentNamePrefix}/${candidate.entryPath}`,
+              fields: toFirestoreFields(candidate as unknown as Record<string, unknown>),
+            },
+          });
+        }
+
+        const commitRes = await fetchImpl(`${firestoreBase}:commit`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer owner',
+          },
+          body: JSON.stringify({ transaction, writes }),
+        });
+
+        if (commitRes.status === 409) {
+          await rollbackTransaction(transaction);
+          continue;
+        }
+        if (!commitRes.ok) {
+          await rollbackTransaction(transaction);
+          return {
+            ok: false,
+            code: 'BACKEND_UNAVAILABLE',
+            message: `Firestore 트랜잭션 커밋 실패 (${commitRes.status}): ${await commitRes.text()}`,
+          };
+        }
+
+        return {
+          ok: true,
+          status: shouldUpdateEntry ? 'recorded' : 'not-improved',
+          record: shouldUpdateEntry ? candidate : existingEntry!,
+        };
       }
+
+      return {
+        ok: false,
+        code: 'BACKEND_UNAVAILABLE',
+        message: '동시 요청 경합으로 순위표 트랜잭션이 재시도 한도를 초과했습니다.',
+      };
     },
 
     async readTrustedEntries(scopePath) {
@@ -381,22 +514,6 @@ export function createFirebaseEmulatorLeaderboardBackend(
       }
       const payload = (await res.json()) as { documents?: readonly FirestoreDocument[] };
       return (payload.documents ?? []).map(parseStoredEntry);
-    },
-
-    async writeTrustedEntry(entryPath, record) {
-      const res = await fetchImpl(`${firestoreBase}/${entryPath}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: 'Bearer owner',
-        },
-        body: JSON.stringify({
-          fields: toFirestoreFields(record as unknown as Record<string, unknown>),
-        }),
-      });
-      if (!res.ok) {
-        throw new Error(`신뢰 순위표 기록 실패 (${res.status}): ${await res.text()}`);
-      }
     },
 
     async listEntriesAsClient(idToken, scopePath) {

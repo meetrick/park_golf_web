@@ -39,6 +39,7 @@ export {
   createInMemoryLeaderboardBackend,
   createLeaderboardService,
   rankLeaderboardRecords,
+  type AtomicRoundCommitResult,
   type CourseHoleCatalog,
   type InMemoryLeaderboardBackend,
   type LeaderboardBackend,

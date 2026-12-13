@@ -220,5 +220,134 @@ describe.runIf(RUN_LIVE_EMULATOR)('로컬 Firebase Emulator Auth + Firestore Rul
       { rank: 1, uid: signInA.value.uid, bestStrokes: 8 },
       { rank: 3, uid: signInC.value.uid, bestStrokes: 10 },
     ]);
-  });
+
+    // 8. 이메일 재로그인 시 저장된 표시 이름·언어(en)·고대비(high-contrast) 보존 검증
+    const prefUpdate = await authA.updateProfile(signInA.value.uid, {
+      displayName: '박철수-EN',
+      preferredLanguage: 'en',
+      accessibilityPreset: 'high-contrast',
+    });
+    expect(prefUpdate.ok).toBe(true);
+
+    authA.signOut();
+    const reloginA = await authA.signIn({
+      provider: 'email',
+      email: `player.a.${suffix}@demo.local`,
+      password: 'password123',
+      displayName: '덮어쓰면안됨',
+    });
+    expect(reloginA.ok).toBe(true);
+    if (!reloginA.ok) return;
+    expect(reloginA.value.profile.displayName).toBe('박철수-EN');
+    expect(reloginA.value.profile.preferredLanguage).toBe('en');
+    expect(reloginA.value.profile.accessibilityPreset).toBe('high-contrast');
+
+    // 9. 일시적 커밋 장애 후 동일 라운드 재시도 시 duplicate가 아닌 5타로 정상 반영 검증
+    let failNextCommit = false;
+    const faultInjectingBackend = createFirebaseEmulatorLeaderboardBackend(
+      config,
+      async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (failNextCommit && url.endsWith(':commit')) {
+          failNextCommit = false;
+          return new Response('Injected transient commit error', { status: 503 });
+        }
+        return fetch(input, init);
+      },
+    );
+    const faultLeaderboard = createLeaderboardService({
+      backend: faultInjectingBackend,
+      courseCatalog,
+    });
+
+    const roundRetryId = `emu-retry-5-${suffix}`;
+    await faultInjectingBackend.seedTrustedRound({
+      roundId: roundRetryId,
+      uid: reloginA.value.uid,
+      displayName: '박철수-EN',
+      course: songdoCourse.ref,
+      ruleset,
+      scorecard: { playerId: reloginA.value.uid, holes: makeHoles([1, 2, 2]) },
+      submittedAt: '2026-12-13T03:00:00.000Z',
+      verification: {
+        status: 'verified',
+        verifiedBy: 'emulator-verifier',
+        verifiedAt: '2026-12-13T03:00:01.000Z',
+      },
+    });
+
+    failNextCommit = true;
+    const failedCommit = await faultLeaderboard.submitVerifiedRound(
+      reloginA.value.idToken,
+      roundRetryId,
+    );
+    expect(failedCommit.ok).toBe(false);
+    if (!failedCommit.ok) expect(failedCommit.code).toBe('BACKEND_UNAVAILABLE');
+
+    const boardAfterFail = await faultLeaderboard.listLeaderboard(reloginA.value.idToken, {
+      course: songdoCourse.ref,
+      ruleset,
+    });
+    expect(boardAfterFail.ok).toBe(true);
+    if (boardAfterFail.ok) {
+      expect(boardAfterFail.entries.find((e) => e.uid === reloginA.value.uid)?.bestStrokes).toBe(8);
+    }
+
+    const retriedCommit = await faultLeaderboard.submitVerifiedRound(
+      reloginA.value.idToken,
+      roundRetryId,
+    );
+    expect(retriedCommit.ok && retriedCommit.status === 'recorded').toBe(true);
+    if (retriedCommit.ok) expect(retriedCommit.entry.bestStrokes).toBe(5);
+
+    // 10. 같은 계정의 동시 제출(7타 vs 4타)에서 트랜잭션 경합 후 최저 타수(4타) 보존 검증
+    const roundConc7 = `emu-conc-7-${suffix}`;
+    const roundConc4 = `emu-conc-4-${suffix}`;
+    await Promise.all([
+      backend.seedTrustedRound({
+        roundId: roundConc7,
+        uid: signInB.value.uid,
+        displayName: '이영희',
+        course: songdoCourse.ref,
+        ruleset,
+        scorecard: { playerId: signInB.value.uid, holes: makeHoles([2, 2, 3]) },
+        submittedAt: '2026-12-13T03:10:00.000Z',
+        verification: {
+          status: 'verified',
+          verifiedBy: 'emulator-verifier',
+          verifiedAt: '2026-12-13T03:10:01.000Z',
+        },
+      }),
+      backend.seedTrustedRound({
+        roundId: roundConc4,
+        uid: signInB.value.uid,
+        displayName: '이영희',
+        course: songdoCourse.ref,
+        ruleset,
+        scorecard: { playerId: signInB.value.uid, holes: makeHoles([1, 1, 2]) },
+        submittedAt: '2026-12-13T03:10:02.000Z',
+        verification: {
+          status: 'verified',
+          verifiedBy: 'emulator-verifier',
+          verifiedAt: '2026-12-13T03:10:03.000Z',
+        },
+      }),
+    ]);
+
+    const [concRes7, concRes4] = await Promise.all([
+      leaderboard.submitVerifiedRound(signInB.value.idToken, roundConc7),
+      leaderboard.submitVerifiedRound(signInB.value.idToken, roundConc4),
+    ]);
+    expect(concRes7.ok).toBe(true);
+    expect(concRes4.ok).toBe(true);
+
+    const finalBoard = await leaderboard.listLeaderboard(signInB.value.idToken, {
+      course: songdoCourse.ref,
+      ruleset,
+    });
+    expect(finalBoard.ok).toBe(true);
+    if (finalBoard.ok) {
+      expect(finalBoard.entries.find((e) => e.uid === signInB.value.uid)?.bestStrokes).toBe(4);
+    }
+  }, 20_000);
 });

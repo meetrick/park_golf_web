@@ -105,6 +105,37 @@ describe('선택형 인증 및 프로필 소유권 경계 (#29)', () => {
     const signedOut = auth.signOut();
     expect(signedOut.mode).toBe('guest');
     expect(auth.getSession().isAuthenticated).toBe(false);
+
+    // 언어 en·고대비 프리셋으로 수정 후 로그아웃·재로그인 시 기존 설정이 보존되어야 한다
+    const reloginForUpdate = await auth.signIn({
+      provider: 'email',
+      email: 'senior1@example.com',
+      password: 'password123',
+      displayName: '무시될입력',
+    });
+    expect(reloginForUpdate.ok).toBe(true);
+    if (!reloginForUpdate.ok) return;
+    expect(reloginForUpdate.value.profile.displayName).toBe('김영수 프로');
+
+    const prefUpdated = await auth.updateProfile(reloginForUpdate.value.uid, {
+      displayName: '영수 English',
+      preferredLanguage: 'en',
+      accessibilityPreset: 'high-contrast',
+    });
+    expect(prefUpdated.ok).toBe(true);
+
+    auth.signOut();
+    const relogin = await auth.signIn({
+      provider: 'email',
+      email: 'senior1@example.com',
+      password: 'password123',
+      displayName: '덮어쓰면안됨',
+    });
+    expect(relogin.ok).toBe(true);
+    if (!relogin.ok) return;
+    expect(relogin.value.profile.displayName).toBe('영수 English');
+    expect(relogin.value.profile.preferredLanguage).toBe('en');
+    expect(relogin.value.profile.accessibilityPreset).toBe('high-contrast');
   });
 
   it('게스트 접근, 타인 프로필 접근, 잘못된 자격·프로필 입력을 모두 거부한다', async () => {
@@ -379,5 +410,81 @@ describe('신뢰 서버 경계 기반 순위표 권한·중복·정렬 (#29)', (
       expect(practice.entries[0]?.uid).toBe(sessionC.value.uid);
       expect(practice.entries[0]?.bestStrokes).toBe(2);
     }
+  });
+
+  it('커밋 일시 실패 후 동일 라운드 재시도가 duplicate로 누락되지 않고, 동시 제출에서도 최저 타수가 유지된다', async () => {
+    const authAdapter = createInMemoryAuthAdapter();
+    const auth = createOptionalAuthService({ adapter: authAdapter });
+    const session = await auth.signIn({ provider: 'anonymous', displayName: '동시성유저' });
+    if (!session.ok) throw new Error('signIn failed');
+
+    const backend = createInMemoryLeaderboardBackend(authAdapter);
+    const leaderboard = createLeaderboardService({ backend, courseCatalog: TRUSTED_CATALOG });
+
+    // 기존 8타 기록
+    backend.seedTrustedRound(
+      makeTrustedRound({
+        uid: session.value.uid,
+        displayName: '동시성유저',
+        roundId: 'retry-base-8',
+        scorecard: makeCompletedScorecard(session.value.uid, [3, 2, 3]),
+      }),
+    );
+    const baseRes = await leaderboard.submitVerifiedRound(session.value.idToken, 'retry-base-8');
+    expect(baseRes.ok && baseRes.entry.bestStrokes === 8).toBe(true);
+
+    // 5타 제출 시 트랜잭션 일시 실패 -> 8타 유지, 재시도 시 duplicate가 아닌 recorded로 5타 반영
+    backend.seedTrustedRound(
+      makeTrustedRound({
+        uid: session.value.uid,
+        displayName: '동시성유저',
+        roundId: 'retry-improved-5',
+        scorecard: makeCompletedScorecard(session.value.uid, [1, 2, 2]),
+      }),
+    );
+    backend.setFailNextCommit(true);
+    const failed = await leaderboard.submitVerifiedRound(session.value.idToken, 'retry-improved-5');
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) expect(failed.code).toBe('BACKEND_UNAVAILABLE');
+
+    const afterFailBoard = await leaderboard.listLeaderboard(session.value.idToken, {
+      course: COURSE_SONGDO,
+      ruleset: RULESET_KPGA,
+    });
+    expect(afterFailBoard.ok && afterFailBoard.entries[0]?.bestStrokes === 8).toBe(true);
+
+    const retried = await leaderboard.submitVerifiedRound(session.value.idToken, 'retry-improved-5');
+    expect(retried.ok && retried.status === 'recorded' && retried.entry.bestStrokes === 5).toBe(true);
+
+    // 같은 사용자의 동시 제출 (7타 vs 4타) -> 최종 4타 유지
+    backend.seedTrustedRound(
+      makeTrustedRound({
+        uid: session.value.uid,
+        displayName: '동시성유저',
+        roundId: 'concurrent-7',
+        scorecard: makeCompletedScorecard(session.value.uid, [2, 2, 3]),
+      }),
+    );
+    backend.seedTrustedRound(
+      makeTrustedRound({
+        uid: session.value.uid,
+        displayName: '동시성유저',
+        roundId: 'concurrent-4',
+        scorecard: makeCompletedScorecard(session.value.uid, [1, 1, 2]),
+      }),
+    );
+
+    const [res7, res4] = await Promise.all([
+      leaderboard.submitVerifiedRound(session.value.idToken, 'concurrent-7'),
+      leaderboard.submitVerifiedRound(session.value.idToken, 'concurrent-4'),
+    ]);
+    expect(res7.ok).toBe(true);
+    expect(res4.ok).toBe(true);
+
+    const finalBoard = await leaderboard.listLeaderboard(session.value.idToken, {
+      course: COURSE_SONGDO,
+      ruleset: RULESET_KPGA,
+    });
+    expect(finalBoard.ok && finalBoard.entries[0]?.bestStrokes === 4).toBe(true);
   });
 });
