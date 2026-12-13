@@ -1,0 +1,443 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { CourseDefinition, RulesetVersion } from '@park-golf/contracts';
+import {
+  buildLeaderboardEntryPath,
+  buildLeaderboardScopePath,
+  createCourseHoleCatalog,
+  createFirebaseEmulatorAuthAdapter,
+  createFirebaseEmulatorLeaderboardBackend,
+  createLeaderboardService,
+  createLocalEmulatorConfig,
+  createOptionalAuthService,
+} from '../src';
+
+const RUN_LIVE_EMULATOR = process.env.RUN_FIREBASE_EMULATOR_TESTS === '1';
+
+describe.runIf(RUN_LIVE_EMULATOR)('로컬 Firebase Emulator Auth + Firestore Rules 실연동 검증 (#29)', () => {
+  it('실제 Auth Emulator 토큰 발급과 Firestore Rules 권한·검증 점수·순위 정렬을 통과한다', async () => {
+    const songdoCourse = JSON.parse(
+      readFileSync(
+        resolve(import.meta.dirname, '../../../content/courses/songdo-inspired-3hole.json'),
+        'utf8',
+      ),
+    ) as CourseDefinition;
+    const practiceCourse = JSON.parse(
+      readFileSync(
+        resolve(import.meta.dirname, '../../../content/courses/practice-1hole.json'),
+        'utf8',
+      ),
+    ) as CourseDefinition;
+
+    const config = createLocalEmulatorConfig({ projectId: 'demo-park-golf-web' });
+    const courseCatalog = createCourseHoleCatalog([songdoCourse, practiceCourse]);
+    const ruleset: RulesetVersion = { id: 'kpga-standard', version: '2026.1' };
+
+    const authAdapter = createFirebaseEmulatorAuthAdapter(config);
+    const backend = createFirebaseEmulatorLeaderboardBackend(config);
+    const leaderboard = createLeaderboardService({ backend, courseCatalog });
+
+    const authA = createOptionalAuthService({ adapter: authAdapter });
+    const authB = createOptionalAuthService({ adapter: authAdapter });
+    const authC = createOptionalAuthService({ adapter: authAdapter });
+
+    // 1. 게스트 기본 상태 및 비로그인 순위표 조회 차단 (실제 Firestore Rules 403)
+    expect(authA.getSession().mode).toBe('guest');
+    expect(authA.getSession().canPlaySinglePlayer).toBe(true);
+    const guestRead = await leaderboard.listLeaderboard(null, {
+      course: songdoCourse.ref,
+      ruleset,
+    });
+    expect(guestRead.ok).toBe(false);
+    if (!guestRead.ok) expect(guestRead.code).toBe('AUTH_REQUIRED');
+
+    // 2. Firebase Auth Emulator 실제 계정 생성·로그인 및 프로필 저장/조회
+    const suffix = Date.now();
+    const signInA = await authA.signIn({
+      provider: 'email',
+      email: `player.a.${suffix}@demo.local`,
+      password: 'password123',
+      createAccount: true,
+      displayName: '박철수',
+      accessibilityPreset: 'large-text',
+    });
+    expect(signInA.ok).toBe(true);
+    if (!signInA.ok) return;
+
+    const signInB = await authB.signIn({
+      provider: 'anonymous',
+      displayName: '이영희',
+    });
+    expect(signInB.ok).toBe(true);
+    if (!signInB.ok) return;
+
+    const signInC = await authC.signIn({
+      provider: 'anonymous',
+      displayName: '최민수',
+    });
+    expect(signInC.ok).toBe(true);
+    if (!signInC.ok) return;
+
+    // 3. 실제 Firestore Rules: 본인 프로필 수정 허용, 타인 프로필 조회/수정 403 차단
+    const ownUpdate = await authA.updateProfile(signInA.value.uid, { displayName: '박철수(시니어)' });
+    expect(ownUpdate.ok).toBe(true);
+    if (ownUpdate.ok) expect(ownUpdate.value.displayName).toBe('박철수(시니어)');
+
+    const crossRead = await authA.getProfile(signInB.value.uid);
+    expect(crossRead.ok).toBe(false);
+    if (!crossRead.ok) expect(crossRead.code).toBe('FORBIDDEN_PROFILE_ACCESS');
+
+    const crossWrite = await authA.updateProfile(signInB.value.uid, { displayName: '탈취시도' });
+    expect(crossWrite.ok).toBe(false);
+    if (!crossWrite.ok) expect(crossWrite.code).toBe('FORBIDDEN_PROFILE_ACCESS');
+
+    // 4. 실제 Firestore Rules: 인증된 클라이언트의 순위표 직접 쓰기 403 차단
+    const forgedWrite = await backend.attemptClientDirectWrite(
+      signInA.value.idToken,
+      buildLeaderboardEntryPath(songdoCourse.ref, ruleset, signInA.value.uid),
+      {
+        uid: signInA.value.uid,
+        displayName: '박철수(시니어)',
+        bestStrokes: 3,
+        strokeTotal: 3,
+        penaltyTotal: 0,
+        roundId: 'forged-client-round',
+        achievedAt: '2026-12-13T01:00:00.000Z',
+        scopePath: buildLeaderboardScopePath(songdoCourse.ref, ruleset),
+        entryPath: buildLeaderboardEntryPath(songdoCourse.ref, ruleset, signInA.value.uid),
+      },
+    );
+    expect(forgedWrite.ok).toBe(false);
+    expect(forgedWrite.code).toBe('FORBIDDEN_CLIENT_WRITE');
+
+    // 5. 신뢰 서버 라운드 시드 및 검증 경계 테스트 (미검증·타인 라운드 거부)
+    const makeHoles = (strokes: readonly number[], penalties: readonly number[] = [0, 0, 0]) =>
+      songdoCourse.holes.map((hole, idx) => ({
+        holeId: hole.id,
+        strokes: strokes[idx] ?? 3,
+        penalties:
+          (penalties[idx] ?? 0) > 0
+            ? [{ ruleId: 'ob-2-stroke', strokes: penalties[idx]! }]
+            : [],
+        complete: true,
+      }));
+
+    await backend.seedTrustedRound({
+      roundId: `emu-unverified-${suffix}`,
+      uid: signInA.value.uid,
+      displayName: '박철수(시니어)',
+      course: songdoCourse.ref,
+      ruleset,
+      scorecard: { playerId: signInA.value.uid, holes: makeHoles([3, 3, 3]) },
+      submittedAt: '2026-12-13T01:00:00.000Z',
+      verification: { status: 'unverified', verifiedBy: '', verifiedAt: '' },
+    });
+    const unverifiedRes = await leaderboard.submitVerifiedRound(
+      signInA.value.idToken,
+      `emu-unverified-${suffix}`,
+    );
+    expect(unverifiedRes.ok).toBe(false);
+    if (!unverifiedRes.ok) expect(unverifiedRes.code).toBe('UNVERIFIED_SCORE');
+
+    const roundBId = `emu-round-b-${suffix}`;
+    await backend.seedTrustedRound({
+      roundId: roundBId,
+      uid: signInB.value.uid,
+      displayName: '이영희',
+      course: songdoCourse.ref,
+      ruleset,
+      scorecard: { playerId: signInB.value.uid, holes: makeHoles([3, 2, 3]) },
+      submittedAt: '2026-12-13T01:00:00.000Z',
+      verification: {
+        status: 'verified',
+        verifiedBy: 'emulator-verifier',
+        verifiedAt: '2026-12-13T01:00:01.000Z',
+      },
+    });
+    const spoofedRes = await leaderboard.submitVerifiedRound(signInA.value.idToken, roundBId);
+    expect(spoofedRes.ok).toBe(false);
+    if (!spoofedRes.ok) expect(spoofedRes.code).toBe('FORBIDDEN_UID_MISMATCH');
+
+    // 6. 정상 검증 라운드 반영 + 중복 멱등 + 동점 경쟁 순위(1, 1, 3)
+    const bRecorded = await leaderboard.submitVerifiedRound(signInB.value.idToken, roundBId);
+    expect(bRecorded.ok && bRecorded.status === 'recorded').toBe(true);
+
+    const bDup = await leaderboard.submitVerifiedRound(signInB.value.idToken, roundBId);
+    expect(bDup.ok && bDup.status === 'duplicate').toBe(true);
+
+    const roundAId = `emu-round-a-${suffix}`;
+    await backend.seedTrustedRound({
+      roundId: roundAId,
+      uid: signInA.value.uid,
+      displayName: '박철수(시니어)',
+      course: songdoCourse.ref,
+      ruleset,
+      scorecard: { playerId: signInA.value.uid, holes: makeHoles([2, 3, 3]) },
+      submittedAt: '2026-12-13T02:00:00.000Z',
+      verification: {
+        status: 'verified',
+        verifiedBy: 'emulator-verifier',
+        verifiedAt: '2026-12-13T02:00:01.000Z',
+      },
+    });
+    const aRecorded = await leaderboard.submitVerifiedRound(signInA.value.idToken, roundAId);
+    expect(aRecorded.ok && aRecorded.status === 'recorded').toBe(true);
+
+    const roundCId = `emu-round-c-${suffix}`;
+    await backend.seedTrustedRound({
+      roundId: roundCId,
+      uid: signInC.value.uid,
+      displayName: '최민수',
+      course: songdoCourse.ref,
+      ruleset,
+      scorecard: { playerId: signInC.value.uid, holes: makeHoles([3, 2, 3], [0, 2, 0]) },
+      submittedAt: '2026-12-13T00:30:00.000Z',
+      verification: {
+        status: 'verified',
+        verifiedBy: 'emulator-verifier',
+        verifiedAt: '2026-12-13T00:30:01.000Z',
+      },
+    });
+    const cRecorded = await leaderboard.submitVerifiedRound(signInC.value.idToken, roundCId);
+    expect(cRecorded.ok && cRecorded.status === 'recorded').toBe(true);
+
+    // 7. 인증 클라이언트 토큰으로 실제 Firestore Emulator 순위표 조회 및 순위 검증
+    const board = await leaderboard.listLeaderboard(signInA.value.idToken, {
+      course: songdoCourse.ref,
+      ruleset,
+    });
+    expect(board.ok).toBe(true);
+    if (!board.ok) return;
+    expect(
+      board.entries.map((entry) => ({
+        rank: entry.rank,
+        uid: entry.uid,
+        bestStrokes: entry.bestStrokes,
+      })),
+    ).toEqual([
+      { rank: 1, uid: signInB.value.uid, bestStrokes: 8 },
+      { rank: 1, uid: signInA.value.uid, bestStrokes: 8 },
+      { rank: 3, uid: signInC.value.uid, bestStrokes: 10 },
+    ]);
+
+    // 8. 이메일 재로그인 시 저장된 표시 이름·언어(en)·고대비(high-contrast) 보존 검증
+    const prefUpdate = await authA.updateProfile(signInA.value.uid, {
+      displayName: '박철수-EN',
+      preferredLanguage: 'en',
+      accessibilityPreset: 'high-contrast',
+    });
+    expect(prefUpdate.ok).toBe(true);
+
+    authA.signOut();
+    const reloginA = await authA.signIn({
+      provider: 'email',
+      email: `player.a.${suffix}@demo.local`,
+      password: 'password123',
+      displayName: '덮어쓰면안됨',
+    });
+    expect(reloginA.ok).toBe(true);
+    if (!reloginA.ok) return;
+    expect(reloginA.value.profile.displayName).toBe('박철수-EN');
+    expect(reloginA.value.profile.preferredLanguage).toBe('en');
+    expect(reloginA.value.profile.accessibilityPreset).toBe('high-contrast');
+
+    // 9. 일시적 커밋 장애 후 동일 라운드 재시도 시 duplicate가 아닌 5타로 정상 반영 검증
+    let failNextCommit = false;
+    const faultInjectingBackend = createFirebaseEmulatorLeaderboardBackend(
+      config,
+      async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (failNextCommit && url.endsWith(':commit')) {
+          failNextCommit = false;
+          return new Response('Injected transient commit error', { status: 503 });
+        }
+        return fetch(input, init);
+      },
+    );
+    const faultLeaderboard = createLeaderboardService({
+      backend: faultInjectingBackend,
+      courseCatalog,
+    });
+
+    const roundRetryId = `emu-retry-5-${suffix}`;
+    await faultInjectingBackend.seedTrustedRound({
+      roundId: roundRetryId,
+      uid: reloginA.value.uid,
+      displayName: '박철수-EN',
+      course: songdoCourse.ref,
+      ruleset,
+      scorecard: { playerId: reloginA.value.uid, holes: makeHoles([1, 2, 2]) },
+      submittedAt: '2026-12-13T03:00:00.000Z',
+      verification: {
+        status: 'verified',
+        verifiedBy: 'emulator-verifier',
+        verifiedAt: '2026-12-13T03:00:01.000Z',
+      },
+    });
+
+    failNextCommit = true;
+    const failedCommit = await faultLeaderboard.submitVerifiedRound(
+      reloginA.value.idToken,
+      roundRetryId,
+    );
+    expect(failedCommit.ok).toBe(false);
+    if (!failedCommit.ok) expect(failedCommit.code).toBe('BACKEND_UNAVAILABLE');
+
+    const boardAfterFail = await faultLeaderboard.listLeaderboard(reloginA.value.idToken, {
+      course: songdoCourse.ref,
+      ruleset,
+    });
+    expect(boardAfterFail.ok).toBe(true);
+    if (boardAfterFail.ok) {
+      expect(boardAfterFail.entries.find((e) => e.uid === reloginA.value.uid)?.bestStrokes).toBe(8);
+    }
+
+    const retriedCommit = await faultLeaderboard.submitVerifiedRound(
+      reloginA.value.idToken,
+      roundRetryId,
+    );
+    expect(retriedCommit.ok && retriedCommit.status === 'recorded').toBe(true);
+    if (retriedCommit.ok) expect(retriedCommit.entry.bestStrokes).toBe(5);
+
+    // 10. 같은 계정의 동시 제출(7타 vs 4타)에서 트랜잭션 경합 후 최저 타수(4타) 보존 검증
+    const roundConc7 = `emu-conc-7-${suffix}`;
+    const roundConc4 = `emu-conc-4-${suffix}`;
+    await Promise.all([
+      backend.seedTrustedRound({
+        roundId: roundConc7,
+        uid: signInB.value.uid,
+        displayName: '이영희',
+        course: songdoCourse.ref,
+        ruleset,
+        scorecard: { playerId: signInB.value.uid, holes: makeHoles([2, 2, 3]) },
+        submittedAt: '2026-12-13T03:10:00.000Z',
+        verification: {
+          status: 'verified',
+          verifiedBy: 'emulator-verifier',
+          verifiedAt: '2026-12-13T03:10:01.000Z',
+        },
+      }),
+      backend.seedTrustedRound({
+        roundId: roundConc4,
+        uid: signInB.value.uid,
+        displayName: '이영희',
+        course: songdoCourse.ref,
+        ruleset,
+        scorecard: { playerId: signInB.value.uid, holes: makeHoles([1, 1, 2]) },
+        submittedAt: '2026-12-13T03:10:02.000Z',
+        verification: {
+          status: 'verified',
+          verifiedBy: 'emulator-verifier',
+          verifiedAt: '2026-12-13T03:10:03.000Z',
+        },
+      }),
+    ]);
+
+    const [concRes7, concRes4] = await Promise.all([
+      leaderboard.submitVerifiedRound(signInB.value.idToken, roundConc7),
+      leaderboard.submitVerifiedRound(signInB.value.idToken, roundConc4),
+    ]);
+    expect(concRes7.ok).toBe(true);
+    expect(concRes4.ok).toBe(true);
+
+    const finalBoard = await leaderboard.listLeaderboard(signInB.value.idToken, {
+      course: songdoCourse.ref,
+      ruleset,
+    });
+    expect(finalBoard.ok).toBe(true);
+    if (finalBoard.ok) {
+      expect(finalBoard.entries.find((e) => e.uid === signInB.value.uid)?.bestStrokes).toBe(4);
+    }
+
+    // 11. 커밋 요청 전 연결 예외(throw) 주입 시 롤백으로 잠금 해제 후 동일 라운드 재시도 즉시 성공 검증
+    let throwBeforeNextCommit = false;
+    let loseResponseAfterNextCommit = false;
+    const exceptionFaultBackend = createFirebaseEmulatorLeaderboardBackend(
+      config,
+      async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (throwBeforeNextCommit && url.endsWith(':commit')) {
+          throwBeforeNextCommit = false;
+          throw new Error('ECONNRESET before commit');
+        }
+        if (loseResponseAfterNextCommit && url.endsWith(':commit')) {
+          loseResponseAfterNextCommit = false;
+          // 서버 커밋은 실제 성공시키고 응답만 유실된 상황을 재현
+          const realRes = await fetch(input, init);
+          expect(realRes.ok).toBe(true);
+          throw new Error('Socket closed after commit');
+        }
+        return fetch(input, init);
+      },
+    );
+    const exceptionLeaderboard = createLeaderboardService({
+      backend: exceptionFaultBackend,
+      courseCatalog,
+    });
+
+    const roundConnErrId = `emu-conn-err-4-${suffix}`;
+    await exceptionFaultBackend.seedTrustedRound({
+      roundId: roundConnErrId,
+      uid: reloginA.value.uid,
+      displayName: '박철수-EN',
+      course: songdoCourse.ref,
+      ruleset,
+      scorecard: { playerId: reloginA.value.uid, holes: makeHoles([1, 1, 2]) },
+      submittedAt: '2026-12-13T03:20:00.000Z',
+      verification: {
+        status: 'verified',
+        verifiedBy: 'emulator-verifier',
+        verifiedAt: '2026-12-13T03:20:01.000Z',
+      },
+    });
+
+    throwBeforeNextCommit = true;
+    const connErrRes = await exceptionLeaderboard.submitVerifiedRound(
+      reloginA.value.idToken,
+      roundConnErrId,
+    );
+    expect(connErrRes.ok).toBe(false);
+    if (!connErrRes.ok) expect(connErrRes.code).toBe('BACKEND_UNAVAILABLE');
+
+    // 잠금이 즉시 해제되었으므로 타임아웃 없이 동일 라운드 재시도가 recorded(4타)로 성공해야 한다
+    const afterConnErrRetry = await exceptionLeaderboard.submitVerifiedRound(
+      reloginA.value.idToken,
+      roundConnErrId,
+    );
+    expect(afterConnErrRetry.ok && afterConnErrRetry.status === 'recorded').toBe(true);
+    if (afterConnErrRetry.ok) expect(afterConnErrRetry.entry.bestStrokes).toBe(4);
+
+    // 12. 서버 커밋 성공 후 응답만 유실된 경우 동일 라운드 재제출이 duplicate로 멱등 반환되는지 검증
+    const roundLostRespId = `emu-lost-resp-3-${suffix}`;
+    await exceptionFaultBackend.seedTrustedRound({
+      roundId: roundLostRespId,
+      uid: reloginA.value.uid,
+      displayName: '박철수-EN',
+      course: songdoCourse.ref,
+      ruleset,
+      scorecard: { playerId: reloginA.value.uid, holes: makeHoles([1, 1, 1]) },
+      submittedAt: '2026-12-13T03:30:00.000Z',
+      verification: {
+        status: 'verified',
+        verifiedBy: 'emulator-verifier',
+        verifiedAt: '2026-12-13T03:30:01.000Z',
+      },
+    });
+
+    loseResponseAfterNextCommit = true;
+    const lostRespRes = await exceptionLeaderboard.submitVerifiedRound(
+      reloginA.value.idToken,
+      roundLostRespId,
+    );
+    expect(lostRespRes.ok).toBe(false);
+    if (!lostRespRes.ok) expect(lostRespRes.code).toBe('BACKEND_UNAVAILABLE');
+
+    const idempotentRetry = await exceptionLeaderboard.submitVerifiedRound(
+      reloginA.value.idToken,
+      roundLostRespId,
+    );
+    expect(idempotentRetry.ok && idempotentRetry.status === 'duplicate').toBe(true);
+    if (idempotentRetry.ok) expect(idempotentRetry.entry.bestStrokes).toBe(3);
+  }, 20_000);
+});
