@@ -1,0 +1,46 @@
+name: Browser tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: browser-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  first-hole:
+    name: Playwright first hole
+    runs-on: ubuntu-24.04 # Playwright 1.52 supports this image
+    timeout-minutes: 15
+    env:
+      PAGES_BASE_PATH: /park_golf_web/
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install pnpm
+        run: npm install --global "$(node -p 'require("./package.json").packageManager')"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --dir tests/browser install --ignore-workspace --frozen-lockfile
+      - run: pnpm --dir tests/browser typecheck
+      - run: pnpm --dir tests/browser exec playwright install --with-deps chromium
+      - run: pnpm --dir tests/browser test:e2e
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: playwright-first-hole
+          path: |
+            tests/browser/test-results/
+            tests/browser/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
