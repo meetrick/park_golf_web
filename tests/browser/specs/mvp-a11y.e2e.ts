@@ -30,7 +30,7 @@ test.describe('MVP 접근성 검증 (#26)', () => {
     expect(await horizontalOverflow(page)).toBeLessThanOrEqual(2);
   });
 
-  test('글자 130%와 좁은 뷰포트에서도 가로 넘침 없이 CTA에 닿는다', async ({ page }) => {
+  test('글자 130%와 320px 뷰포트에서 가로 넘침 없이 샷 버튼이 클릭 가능하다', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 568 });
     await page.goto('./');
     await page.getByRole('combobox', { name: '글자 크기' }).selectOption('1.3');
@@ -41,6 +41,7 @@ test.describe('MVP 접근성 검증 (#26)', () => {
     const box = await shoot.boundingBox();
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(56);
     expect(await horizontalOverflow(page)).toBeLessThanOrEqual(2);
+    await shoot.click({ trial: true });
   });
 
   test('플레이 영역 키보드로 조준·세기를 바꾸고 모션 감소에서 결과까지 간다', async ({ page }) => {
@@ -81,7 +82,7 @@ test.describe('MVP 접근성 검증 (#26)', () => {
     expect(await horizontalOverflow(page)).toBeLessThanOrEqual(2);
   });
 
-  test('브라우저 200% 확대에서도 샷 버튼과 결과 화면이 잘리지 않는다', async ({ page }) => {
+  test('문서 CSS zoom 200% 근사에서도 샷 버튼과 결과 화면이 잘리지 않는다', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('./');
     await page.evaluate(() => {
