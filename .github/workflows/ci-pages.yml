@@ -34,6 +34,15 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - name: Include license notices in Pages artifact
+        run: |
+          mkdir -p apps/web/dist/licenses
+          cp LICENSE apps/web/dist/licenses/park-golf-web.txt
+          for dependency in react react-dom three; do
+            cp "apps/web/node_modules/$dependency/LICENSE" "apps/web/dist/licenses/$dependency.txt"
+          done
+          scheduler_manifest=$(node -p 'require("node:module").createRequire(require.resolve("react-dom", { paths: ["./apps/web"] })).resolve("scheduler/package.json")')
+          cp "$(dirname "$scheduler_manifest")/LICENSE" apps/web/dist/licenses/scheduler.txt
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
