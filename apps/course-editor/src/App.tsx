@@ -5,6 +5,7 @@ import { Button, StatusMessage } from '@park-golf/ui';
 import { CoursePreviewSvg } from './CoursePreviewSvg';
 import {
   addRectangularSurfaceZone,
+  clampTerrainCellCoords,
   createDefaultEditorCourse,
   exportCourseJson,
   importCourseJson,
@@ -31,6 +32,7 @@ export function App() {
   const [importText, setImportText] = useState('');
   const [importIssues, setImportIssues] = useState<readonly CourseValidationIssue[]>([]);
   const [statusMessage, setStatusMessage] = useState('기본 연습 1홀 코스를 불러왔습니다.');
+  const [statusTone, setStatusTone] = useState<'ready' | 'error'>('ready');
 
   // 지형 셀 편집 상태
   const [cellCol, setCellCol] = useState(2);
@@ -47,16 +49,29 @@ export function App() {
   const validation = useMemo(() => validateCourse(course), [course]);
   const hole = course.holes[holeIndex] ?? course.holes[0]!;
 
+  const syncTerrainInputs = (targetHole: CourseDefinition['holes'][number], col: number, row: number): void => {
+    const clamped = clampTerrainCellCoords(targetHole, col, row);
+    setCellCol(clamped.col);
+    setCellRow(clamped.row);
+    setCellHeight(clamped.heightM);
+  };
+
   const handleImportText = (text: string): void => {
     const parsed = importCourseJson(text);
     if (!parsed.ok) {
       setImportIssues(parsed.issues);
+      setStatusTone('error');
       setStatusMessage(`잘못된 코스 JSON이 거부되었습니다 (오류 ${parsed.issues.length}건).`);
       return;
     }
     setCourse(parsed.course);
     setHoleIndex(0);
+    const firstHole = parsed.course.holes[0];
+    if (firstHole) {
+      syncTerrainInputs(firstHole, cellCol, cellRow);
+    }
     setImportIssues([]);
+    setStatusTone('ready');
     setStatusMessage(`코스 "${parsed.course.name}" (${parsed.course.ref.id}@${parsed.course.ref.version})을 불러왔습니다.`);
   };
 
@@ -71,6 +86,7 @@ export function App() {
   const handleExport = (): void => {
     const exported = exportCourseJson(course);
     if (!exported.ok) {
+      setStatusTone('error');
       setStatusMessage(`검증 오류 ${exported.issues.length}건이 있어 내보낼 수 없습니다.`);
       return;
     }
@@ -82,6 +98,7 @@ export function App() {
     link.click();
     URL.revokeObjectURL(url);
     setImportText(exported.json);
+    setStatusTone('ready');
     setStatusMessage(`"${course.ref.id}.json"을 검증 후 내보냈습니다.`);
   };
 
@@ -92,7 +109,7 @@ export function App() {
           <h1>파크골프 코스 편집기 MVP</h1>
           <p className="lede">지형·표면·티·컵·경계 편집 및 실시간 스키마 검증</p>
         </div>
-        <StatusMessage status={validation.ok ? 'ready' : 'error'}>
+        <StatusMessage status={validation.ok && statusTone === 'ready' ? 'ready' : 'error'}>
           {statusMessage}
         </StatusMessage>
       </header>
@@ -174,7 +191,14 @@ export function App() {
                 홀 선택
                 <select
                   value={holeIndex}
-                  onChange={(e) => setHoleIndex(Number(e.target.value))}
+                  onChange={(e) => {
+                    const nextIdx = Number(e.target.value);
+                    setHoleIndex(nextIdx);
+                    const nextHole = course.holes[nextIdx];
+                    if (nextHole) {
+                      syncTerrainInputs(nextHole, cellCol, cellRow);
+                    }
+                  }}
                 >
                   {course.holes.map((item, idx) => (
                     <option key={item.id} value={idx}>
@@ -294,7 +318,14 @@ export function App() {
             <Button
               variant="secondary"
               onClick={() => {
-                setCourse((c) => updateTerrainCellHeight(c, holeIndex, cellCol, cellRow, cellHeight));
+                const result = updateTerrainCellHeight(course, holeIndex, cellCol, cellRow, cellHeight);
+                if (!result.ok) {
+                  setStatusTone('error');
+                  setStatusMessage(result.message);
+                  return;
+                }
+                setCourse(result.course);
+                setStatusTone('ready');
                 setStatusMessage(`지형 격자 (${cellCol}, ${cellRow}) 고도를 ${cellHeight}m로 적용했습니다.`);
               }}
             >
@@ -319,7 +350,7 @@ export function App() {
                 </select>
               </label>
               <label className="field">
-                X 범위
+                X 최소 (m)
                 <input
                   type="number"
                   value={zoneRect.minX}
@@ -327,7 +358,7 @@ export function App() {
                 />
               </label>
               <label className="field">
-                ~
+                X 최대 (m)
                 <input
                   type="number"
                   value={zoneRect.maxX}
@@ -335,11 +366,32 @@ export function App() {
                 />
               </label>
             </div>
+            <div className="field-row">
+              <label className="field">
+                Z 최소 (m)
+                <input
+                  type="number"
+                  value={zoneRect.minZ}
+                  onChange={(e) => setZoneRect((r) => ({ ...r, minZ: Number(e.target.value) }))}
+                />
+              </label>
+              <label className="field">
+                Z 최대 (m)
+                <input
+                  type="number"
+                  value={zoneRect.maxZ}
+                  onChange={(e) => setZoneRect((r) => ({ ...r, maxZ: Number(e.target.value) }))}
+                />
+              </label>
+            </div>
             <Button
               variant="secondary"
               onClick={() => {
                 setCourse((c) => addRectangularSurfaceZone(c, holeIndex, newZoneKind, zoneRect));
-                setStatusMessage(`${newZoneKind} 표면 영역을 추가했습니다.`);
+                setStatusTone('ready');
+                setStatusMessage(
+                  `${newZoneKind} 표면 영역(X ${zoneRect.minX}~${zoneRect.maxX}m, Z ${zoneRect.minZ}~${zoneRect.maxZ}m)을 추가했습니다.`,
+                );
               }}
             >
               표면 영역 추가

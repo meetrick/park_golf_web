@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { sampleHeightGridAt, validateCourse } from '@park-golf/course-engine';
 import {
   addRectangularSurfaceZone,
+  clampTerrainCellCoords,
   createDefaultEditorCourse,
   exportCourseJson,
   importCourseJson,
@@ -53,13 +54,65 @@ describe('코스 편집기 MVP 상태 및 왕복 검증 (#23)', () => {
       0,
       { x: -2, z: -48 },
     );
-    const raised = updateTerrainCellHeight(moved, 0, 2, 2, 0.6);
+    const raisedResult = updateTerrainCellHeight(moved, 0, 2, 2, 0.6);
+    expect(raisedResult.ok).toBe(true);
+    const raised = raisedResult.course;
 
     const validation = validateCourse(raised);
     expect(validation.ok).toBe(true);
     const hole = raised.holes[0]!;
     expect(hole.teeM.y).toBeCloseTo(sampleHeightGridAt(hole.terrain, hole.teeM), 4);
     expect(hole.cup.positionM.y).toBeCloseTo(sampleHeightGridAt(hole.terrain, hole.cup.positionM), 4);
+  });
+
+  it('지형 셀의 범위 초과·비정수 행/열 및 비유한 고도를 거부하고 인접 행을 손상시키지 않는다', () => {
+    const initial = createDefaultEditorCourse();
+    const terrain = initial.holes[0]!.terrain;
+    const nextRowFirstCellBefore = terrain.heightsM[terrain.columns];
+
+    // 열 5, 행 0 (5열 격자에서 1차원 인덱스상 다음 행 첫 셀로 넘어가는 케이스)
+    const colOverflow = updateTerrainCellHeight(initial, 0, terrain.columns, 0, 1.5);
+    expect(colOverflow.ok).toBe(false);
+    expect(colOverflow.course).toBe(initial);
+    expect(colOverflow.course.holes[0]!.terrain.heightsM[terrain.columns]).toBe(nextRowFirstCellBefore);
+
+    // 음수·소수 행/열, 범위 초과 행, 비유한 고도 거부
+    expect(updateTerrainCellHeight(initial, 0, -1, 0, 0.2).ok).toBe(false);
+    expect(updateTerrainCellHeight(initial, 0, 1.5, 0, 0.2).ok).toBe(false);
+    expect(updateTerrainCellHeight(initial, 0, 0, terrain.rows, 0.2).ok).toBe(false);
+    expect(updateTerrainCellHeight(initial, 0, 0, 0.5, 0.2).ok).toBe(false);
+    expect(updateTerrainCellHeight(initial, 0, 0, 0, Number.NaN).ok).toBe(false);
+    expect(updateTerrainCellHeight(initial, 0, 0, 0, Number.POSITIVE_INFINITY).ok).toBe(false);
+
+    // 홀 전환·코스 가져오기 시 기존 범위 초과 좌표 보정
+    const clamped = clampTerrainCellCoords(initial.holes[0]!, terrain.columns + 4, terrain.rows + 3);
+    expect(clamped.col).toBe(terrain.columns - 1);
+    expect(clamped.row).toBe(terrain.rows - 1);
+  });
+
+  it('X와 Z 위치가 모두 다른 표면 영역을 추가한 뒤 내보내기·가져오기 왕복 시 좌표가 유지된다', () => {
+    const initial = createDefaultEditorCourse();
+    const customRect = { minX: 4, maxX: 11, minZ: -22, maxZ: -14 };
+    const edited = addRectangularSurfaceZone(initial, 0, 'sand', customRect);
+
+    const exported = exportCourseJson(edited);
+    expect(exported.ok).toBe(true);
+    if (!exported.ok) return;
+
+    const reimported = importCourseJson(exported.json);
+    expect(reimported.ok).toBe(true);
+    if (!reimported.ok) return;
+
+    const lastZone = reimported.course.holes[0]!.surfaceZones.at(-1);
+    expect(lastZone).toEqual({
+      kind: 'sand',
+      boundaryM: [
+        { x: 4, z: -22 },
+        { x: 11, z: -22 },
+        { x: 11, z: -14 },
+        { x: 4, z: -14 },
+      ],
+    });
   });
 
   it('표면 영역 추가·삭제 및 경계 축소 시 실시간 검증 오류를 반환하고 내보내기를 차단한다', () => {
