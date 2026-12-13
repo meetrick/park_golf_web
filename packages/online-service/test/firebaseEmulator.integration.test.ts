@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -32,7 +33,8 @@ describe.runIf(RUN_LIVE_EMULATOR)('로컬 Firebase Emulator Auth + Firestore Rul
 
     const config = createLocalEmulatorConfig({ projectId: 'demo-park-golf-web' });
     const courseCatalog = createCourseHoleCatalog([songdoCourse, practiceCourse]);
-    const ruleset: RulesetVersion = { id: 'kpga-standard', version: '2026.1' };
+    const suffix = Date.now();
+    const ruleset: RulesetVersion = { id: 'kpga-standard', version: `2026.1-it-${suffix}` };
 
     const authAdapter = createFirebaseEmulatorAuthAdapter(config);
     const backend = createFirebaseEmulatorLeaderboardBackend(config);
@@ -53,7 +55,6 @@ describe.runIf(RUN_LIVE_EMULATOR)('로컬 Firebase Emulator Auth + Firestore Rul
     if (!guestRead.ok) expect(guestRead.code).toBe('AUTH_REQUIRED');
 
     // 2. Firebase Auth Emulator 실제 계정 생성·로그인 및 프로필 저장/조회
-    const suffix = Date.now();
     const signInA = await authA.signIn({
       provider: 'email',
       email: `player.a.${suffix}@demo.local`,
@@ -441,3 +442,146 @@ describe.runIf(RUN_LIVE_EMULATOR)('로컬 Firebase Emulator Auth + Firestore Rul
     if (idempotentRetry.ok) expect(idempotentRetry.entry.bestStrokes).toBe(3);
   }, 20_000);
 });
+
+describe.runIf(RUN_LIVE_EMULATOR && process.env.RUN_FIREBASE_SEED_TESTS === '1')(
+  '로컬 에뮬레이터 시드(load-seed.mjs)와 인증·순위표 정합성 검증',
+  () => {
+    it('시드된 데모 계정으로 로그인해 프로필과 코스별 순위표를 조회하고 중복 라운드 재제출을 멱등 처리한다', async () => {
+      const songdoCourse = JSON.parse(
+        readFileSync(
+          resolve(import.meta.dirname, '../../../content/courses/songdo-inspired-3hole.json'),
+          'utf8',
+        ),
+      ) as CourseDefinition;
+      const practiceCourse = JSON.parse(
+        readFileSync(
+          resolve(import.meta.dirname, '../../../content/courses/practice-1hole.json'),
+          'utf8',
+        ),
+      ) as CourseDefinition;
+
+      const config = createLocalEmulatorConfig({ projectId: 'demo-park-golf-web' });
+      const courseCatalog = createCourseHoleCatalog([songdoCourse, practiceCourse]);
+      const ruleset: RulesetVersion = { id: 'kpga-standard', version: '2026.1' };
+
+      const auth = createOptionalAuthService({
+        adapter: createFirebaseEmulatorAuthAdapter(config),
+      });
+      const backend = createFirebaseEmulatorLeaderboardBackend(config);
+      const leaderboard = createLeaderboardService({
+        backend,
+        courseCatalog,
+      });
+
+      // 시드된 데모 계정 1로 로그인 -> 기존 프로필(연습선수1, large-text) 보존
+      const login1 = await auth.signIn({
+        provider: 'email',
+        email: 'demo1@parkgolf.local',
+        password: 'demo-password-1',
+        displayName: '덮어쓰면안됨',
+      });
+      expect(login1.ok).toBe(true);
+      if (!login1.ok) return;
+      expect(login1.value.profile.displayName).toBe('연습선수1');
+      expect(login1.value.profile.accessibilityPreset).toBe('large-text');
+
+      // 시드된 송도 3홀 순위표 조회: 1위 연습선수1(7타), 2위 연습선수2(10타, 벌타 2타 포함)
+      const songdoBoard = await leaderboard.listLeaderboard(login1.value.idToken, {
+        course: songdoCourse.ref,
+        ruleset,
+      });
+      expect(songdoBoard.ok).toBe(true);
+      if (songdoBoard.ok) {
+        expect(
+          songdoBoard.entries.map((entry) => ({
+            rank: entry.rank,
+            displayName: entry.displayName,
+            bestStrokes: entry.bestStrokes,
+            penaltyTotal: entry.penaltyTotal,
+          })),
+        ).toEqual([
+          { rank: 1, displayName: '연습선수1', bestStrokes: 7, penaltyTotal: 0 },
+          { rank: 2, displayName: '연습선수2', bestStrokes: 10, penaltyTotal: 2 },
+        ]);
+      }
+
+      // 시드된 연습 1홀 순위표 조회: 1위 연습선수1(2타)
+      const practiceBoard = await leaderboard.listLeaderboard(login1.value.idToken, {
+        course: practiceCourse.ref,
+        ruleset,
+      });
+      expect(practiceBoard.ok).toBe(true);
+      if (practiceBoard.ok) {
+        expect(practiceBoard.entries).toHaveLength(1);
+        expect(practiceBoard.entries[0]?.bestStrokes).toBe(2);
+      }
+
+      // 시드된 라운드(seed-songdo-p1)를 다시 제출하면 processedRounds 원장에 의해 duplicate 멱등 반환
+      const dupRes = await leaderboard.submitVerifiedRound(login1.value.idToken, 'seed-songdo-p1');
+      expect(dupRes.ok && dupRes.status === 'duplicate').toBe(true);
+      if (dupRes.ok) expect(dupRes.entry.bestStrokes).toBe(7);
+
+      // 사용자 프로필(고대비) 변경 및 1타 최고 기록 반영 후 load-seed.mjs 재적재 시 기존 데이터 보존 검증
+      const prefRes = await auth.updateProfile(login1.value.uid, {
+        displayName: '연습선수1-고대비',
+        accessibilityPreset: 'high-contrast',
+      });
+      expect(prefRes.ok).toBe(true);
+
+      const holeInOneId = `practice-hole-in-one-${Date.now()}`;
+      await backend.seedTrustedRound({
+        roundId: holeInOneId,
+        uid: login1.value.uid,
+        displayName: '연습선수1-고대비',
+        course: practiceCourse.ref,
+        ruleset,
+        scorecard: {
+          playerId: login1.value.uid,
+          holes: [{ holeId: 'practice-hole-1', strokes: 1, penalties: [], complete: true }],
+        },
+        submittedAt: '2026-12-13T01:00:00.000Z',
+        verification: {
+          status: 'verified',
+          verifiedBy: 'emulator-verifier',
+          verifiedAt: '2026-12-13T01:00:01.000Z',
+        },
+      });
+      const oneStrokeRes = await leaderboard.submitVerifiedRound(login1.value.idToken, holeInOneId);
+      expect(oneStrokeRes.ok && oneStrokeRes.status === 'recorded').toBe(true);
+      if (oneStrokeRes.ok) expect(oneStrokeRes.entry.bestStrokes).toBe(1);
+
+      // 시드 재적재 실행
+      execFileSync(
+        process.execPath,
+        [resolve(import.meta.dirname, '../../../firebase/seed/load-seed.mjs')],
+        { stdio: 'pipe' },
+      );
+
+      // 재적재 후에도 고대비 프로필과 1타 최고 기록이 덮어쓰이지 않고 보존되어야 한다
+      auth.signOut();
+      const reloginAfterReseed = await auth.signIn({
+        provider: 'email',
+        email: 'demo1@parkgolf.local',
+        password: 'demo-password-1',
+        displayName: '무시될이름',
+      });
+      expect(reloginAfterReseed.ok).toBe(true);
+      if (reloginAfterReseed.ok) {
+        expect(reloginAfterReseed.value.profile.displayName).toBe('연습선수1-고대비');
+        expect(reloginAfterReseed.value.profile.accessibilityPreset).toBe('high-contrast');
+
+        const practiceAfterReseed = await leaderboard.listLeaderboard(
+          reloginAfterReseed.value.idToken,
+          { course: practiceCourse.ref, ruleset },
+        );
+        expect(practiceAfterReseed.ok).toBe(true);
+        if (practiceAfterReseed.ok) {
+          expect(
+            practiceAfterReseed.entries.find((e) => e.uid === reloginAfterReseed.value.uid)
+              ?.bestStrokes,
+          ).toBe(1);
+        }
+      }
+    }, 15_000);
+  },
+);
