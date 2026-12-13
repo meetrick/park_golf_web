@@ -94,5 +94,12 @@ export function CourseCanvas({
     sceneRef.current?.setReducedMotion(reducedMotion);
   }, [reducedMotion]);
 
-  return <canvas ref={canvasRef} className="course-canvas" aria-label="파크골프 코스 3D 화면" />;
+  return (
+    <canvas
+      ref={canvasRef}
+      className="course-canvas"
+      role="img"
+      aria-label="파크골프 코스 3D 화면"
+    />
+  );
 }

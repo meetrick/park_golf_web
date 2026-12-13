@@ -30,7 +30,7 @@ test.describe('첫 플레이 가능 홀 브라우저 통합 검증 (#24)', () =>
     const shootButton = page.getByRole('button', { name: '샷', exact: true });
     await expect(shootButton).toBeVisible();
     const box = await shootButton.boundingBox();
-    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(56);
 
     const overflowPx = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
