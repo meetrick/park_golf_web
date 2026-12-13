@@ -1,45 +1,83 @@
 {
   "projectId": "demo-park-golf-web",
+  "ruleset": {
+    "id": "kpga-standard",
+    "version": "2026.1"
+  },
   "users": [
     {
-      "uid": "demo-player-1",
+      "seedKey": "demo-player-1",
+      "email": "demo1@parkgolf.local",
+      "password": "demo-password-1",
       "displayName": "연습선수1",
       "preferredLanguage": "ko",
-      "accessibilityPreset": "large-text"
+      "accessibilityPreset": "large-text",
+      "createdAt": "2026-12-13T00:00:00.000Z",
+      "updatedAt": "2026-12-13T00:00:00.000Z"
     },
     {
-      "uid": "demo-player-2",
+      "seedKey": "demo-player-2",
+      "email": "demo2@parkgolf.local",
+      "password": "demo-password-2",
       "displayName": "연습선수2",
       "preferredLanguage": "ko",
-      "accessibilityPreset": "default"
+      "accessibilityPreset": "default",
+      "createdAt": "2026-12-13T00:05:00.000Z",
+      "updatedAt": "2026-12-13T00:05:00.000Z"
     }
   ],
-  "leaderboards": [
+  "rounds": [
     {
+      "roundId": "seed-practice-p1",
+      "userSeedKey": "demo-player-1",
       "course": { "id": "practice-1hole", "version": "0.1.0" },
-      "ruleset": { "id": "fixture-only", "version": "0.0.1" },
-      "uid": "demo-player-1",
-      "displayName": "연습선수1",
-      "bestStrokes": 3,
-      "backCountKey": "03"
+      "ruleset": { "id": "kpga-standard", "version": "2026.1" },
+      "submittedAt": "2026-12-13T00:10:00.000Z",
+      "verifiedBy": "local-seed-verifier",
+      "verifiedAt": "2026-12-13T00:10:01.000Z",
+      "holes": [
+        { "holeId": "practice-hole-1", "strokes": 2, "penalties": [], "complete": true }
+      ]
+    },
+    {
+      "roundId": "seed-songdo-p1",
+      "userSeedKey": "demo-player-1",
+      "course": { "id": "songdo-moonlight-inspired-3hole", "version": "0.1.0" },
+      "ruleset": { "id": "kpga-standard", "version": "2026.1" },
+      "submittedAt": "2026-12-13T00:20:00.000Z",
+      "verifiedBy": "local-seed-verifier",
+      "verifiedAt": "2026-12-13T00:20:01.000Z",
+      "holes": [
+        { "holeId": "songdo-a-1", "strokes": 2, "penalties": [], "complete": true },
+        { "holeId": "songdo-a-2", "strokes": 2, "penalties": [], "complete": true },
+        { "holeId": "songdo-a-8", "strokes": 3, "penalties": [], "complete": true }
+      ]
+    },
+    {
+      "roundId": "seed-songdo-p2",
+      "userSeedKey": "demo-player-2",
+      "course": { "id": "songdo-moonlight-inspired-3hole", "version": "0.1.0" },
+      "ruleset": { "id": "kpga-standard", "version": "2026.1" },
+      "submittedAt": "2026-12-13T00:25:00.000Z",
+      "verifiedBy": "local-seed-verifier",
+      "verifiedAt": "2026-12-13T00:25:01.000Z",
+      "holes": [
+        { "holeId": "songdo-a-1", "strokes": 3, "penalties": [], "complete": true },
+        { "holeId": "songdo-a-2", "strokes": 2, "penalties": [{ "ruleId": "ob-2-stroke", "strokes": 2 }], "complete": true },
+        { "holeId": "songdo-a-8", "strokes": 3, "penalties": [], "complete": true }
+      ]
     }
   ],
   "matches": [
     {
       "matchId": "demo-match-1",
       "inviteCode": "PG2026",
-      "hostUid": "demo-player-1",
+      "hostSeedKey": "demo-player-1",
+      "memberSeedKeys": ["demo-player-1", "demo-player-2"],
       "course": { "id": "practice-1hole", "version": "0.1.0" },
-      "ruleset": { "id": "fixture-only", "version": "0.0.1" },
+      "ruleset": { "id": "kpga-standard", "version": "2026.1" },
       "status": "lobby",
-      "memberUids": ["demo-player-1", "demo-player-2"],
       "lastEventSequence": 0
     }
-  ],
-  "rtdbMatchMembers": {
-    "demo-match-1": {
-      "demo-player-1": true,
-      "demo-player-2": true
-    }
-  }
+  ]
 }
