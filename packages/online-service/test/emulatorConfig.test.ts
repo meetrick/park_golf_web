@@ -183,9 +183,15 @@ describe('Firebase 로컬 에뮬레이터 설정 및 프로덕션 접속 차단 
     expect(beforeWiring.canWriteMatchMembers).toBe(false);
 
     const seed = JSON.parse(readFirebaseFile('seed/initial-seed.json')) as {
-      rtdbMatchMembers: Record<string, Record<string, boolean>>;
+      matches: Array<{ matchId: string; memberSeedKeys: string[] }>;
     };
-    const seededRoot = { matchMembers: seed.rtdbMatchMembers };
+    const matchMembers: Record<string, Record<string, boolean>> = {};
+    for (const match of seed.matches) {
+      matchMembers[match.matchId] = Object.fromEntries(
+        match.memberSeedKeys.map((key) => [key, true]),
+      );
+    }
+    const seededRoot = { matchMembers };
 
     // 2. 비로그인 사용자: 읽기/쓰기 모두 거부
     const unauth = evaluatePresenceRules(dbRules, seededRoot, {
@@ -252,28 +258,37 @@ describe('Firebase 로컬 에뮬레이터 설정 및 프로덕션 접속 차단 
 
     const seed = JSON.parse(readFirebaseFile('seed/initial-seed.json')) as {
       projectId: string;
-      users: Array<{ uid: string }>;
-      leaderboards: Array<{
+      users: Array<{
+        seedKey: string;
+        email: string;
+        displayName: string;
+        preferredLanguage: string;
+        accessibilityPreset: string;
+        createdAt: string;
+        updatedAt: string;
+      }>;
+      rounds: Array<{
+        roundId: string;
+        userSeedKey: string;
         course: { id: string; version: string };
         ruleset: { id: string; version: string };
-        uid: string;
+        holes: Array<{ holeId: string; strokes: number; complete: boolean }>;
       }>;
-      matches: Array<{ matchId: string; memberUids: string[] }>;
-      rtdbMatchMembers: Record<string, Record<string, boolean>>;
+      matches: Array<{ matchId: string; hostSeedKey: string; memberSeedKeys: string[] }>;
     };
     expect(seed.projectId).toBe('demo-park-golf-web');
     expect(seed.users.length).toBeGreaterThanOrEqual(2);
-    const entry = seed.leaderboards[0]!;
-    expect(buildLeaderboardEntryPath(entry.course, entry.ruleset, entry.uid)).toBe(
-      'leaderboards/practice-1hole/courseVersions/0.1.0/rulesets/fixture-only/rulesetVersions/0.0.1/entries/demo-player-1',
+    expect(seed.rounds.length).toBeGreaterThanOrEqual(3);
+    const practiceRound = seed.rounds[0]!;
+    expect(buildLeaderboardEntryPath(practiceRound.course, practiceRound.ruleset, practiceRound.userSeedKey)).toBe(
+      'leaderboards/practice-1hole/courseVersions/0.1.0/rulesets/kpga-standard/rulesetVersions/2026.1/entries/demo-player-1',
     );
     const match = seed.matches[0]!;
-    for (const memberUid of match.memberUids) {
-      expect(seed.rtdbMatchMembers[match.matchId]?.[memberUid]).toBe(true);
-    }
+    expect(match.memberSeedKeys).toContain(match.hostSeedKey);
 
     const loaderScript = readFirebaseFile('seed/load-seed.mjs');
     expect(loaderScript).toContain("projectId.startsWith('demo-')");
     expect(loaderScript).toContain('assertLoopbackHostPort');
+    expect(loaderScript).toContain('ensureAuthEmulatorUser');
   });
 });
