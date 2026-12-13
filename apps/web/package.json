@@ -16,7 +16,6 @@
     "@park-golf/game-engine": "workspace:*",
     "@park-golf/physics-engine": "workspace:*",
     "@park-golf/renderer": "workspace:*",
-    "@park-golf/rule-engine": "workspace:*",
     "@park-golf/ui": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1",

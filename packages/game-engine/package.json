@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@park-golf/contracts": "workspace:*",
+    "@park-golf/physics-engine": "workspace:*",
     "@park-golf/rule-engine": "workspace:*"
   }
 }

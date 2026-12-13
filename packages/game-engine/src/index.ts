@@ -78,3 +78,6 @@ export function advanceRound(round: RoundProgress): RoundProgress | null {
   }
   return { ...round, currentHoleIndex: next };
 }
+
+export { resolvePendingPracticeShot, type PracticeMatchShotResult } from './practiceMatch';
+export { adjudicatePracticeShot, createPracticeTeeBall } from './practiceShot';

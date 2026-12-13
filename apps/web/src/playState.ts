@@ -1,12 +1,17 @@
 import type { BallState, CourseDefinition, ShotInput, Vec3 } from '@park-golf/contracts';
-import { advanceRound, createRound, recordScoreDecision, type RoundProgress } from '@park-golf/game-engine';
 import {
-  BALL_RADIUS_M,
+  adjudicatePracticeShot,
+  advanceRound,
+  createPracticeTeeBall,
+  createRound,
+  recordScoreDecision,
+  type RoundProgress,
+} from '@park-golf/game-engine';
+import {
   simulateGroundShot,
   type GroundShotEnvironment,
   type GroundShotResult,
 } from '@park-golf/physics-engine';
-import { adjudicateShot } from '@park-golf/rule-engine';
 
 export type PlayPhase = 'ready' | 'moving' | 'holed' | 'paused';
 
@@ -34,11 +39,7 @@ export function createInitialPlayState(
     power: 0.55,
     mode: 'stroke',
     round,
-    ball: {
-      phase: 'at-rest',
-      positionM: { ...hole.teeM, y: hole.teeM.y + BALL_RADIUS_M },
-      velocityMps: { x: 0, y: 0, z: 0 },
-    },
+    ball: createPracticeTeeBall(hole),
     statusText: '방향과 세기를 고른 뒤 샷을 하세요.',
     pendingShot: null,
   };
@@ -81,18 +82,9 @@ export function finishShot(
   environment: GroundShotEnvironment,
 ): PlayState {
   if (state.pendingShot !== shot) return state;
-  const crossed = shot.endReason === 'boundary';
-  const decision = adjudicateShot({
-    kind: 'stroke',
-    motion: shot,
-    boundary: crossed
-      ? { kind: 'practice-exit', returnPositionM: state.ball.positionM }
-      : { kind: 'inside' },
-  }, { cupPositionM: environment.cup.positionM, clubLengthM: 0.86, candidates: [] });
-
+  const { decision, result } = adjudicatePracticeShot(state.ball, shot, environment);
   const score = recordScoreDecision(state.round.score, { eventId: shot.shotId, holeId: environment.holeId, decision });
-  const relocation = decision.ruleEvents.find((event) => event.type === 'ball-relocated');
-  const ball = relocation ? { ...state.ball, positionM: relocation.positionM } : shot.ball;
+  const ball = result.ball;
   const next = { ...state, round: { ...state.round, score }, ball, pendingShot: null } satisfies PlayState;
 
   if (decision.status === 'holed') {
@@ -104,7 +96,7 @@ export function finishShot(
   return {
     ...next,
     phase: 'ready',
-    statusText: crossed
+    statusText: shot.endReason === 'boundary'
       ? '연습 경계를 벗어나 이전 위치로 돌아왔습니다. 1타가 기록됐습니다.'
       : `공이 멈췄습니다. 컵까지 ${distanceToCup(ball.positionM, environment.cup.positionM).toFixed(1)}m입니다.`,
   };
