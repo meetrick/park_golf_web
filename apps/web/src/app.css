@@ -1,8 +1,11 @@
 .app-shell {
   min-height: 100vh;
   min-height: 100dvh;
+  max-width: 100%;
+  overflow-x: clip;
   display: grid;
   grid-template-rows: auto 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--pg-space-4);
   padding: var(--pg-space-4);
   padding-bottom: calc(var(--pg-space-4) + env(safe-area-inset-bottom, 0px));
@@ -11,6 +14,7 @@
 .app-header {
   display: grid;
   gap: var(--pg-space-3);
+  min-width: 0;
 }
 
 .app-header-top {
@@ -19,13 +23,38 @@
   justify-content: space-between;
   gap: var(--pg-space-4);
   align-items: end;
+  min-width: 0;
+}
+
+.scale-label {
+  min-width: 0;
+}
+
+.app-header-top > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-header-options {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: var(--pg-space-3);
+}
+
+.app-header-options .scale-label {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .scale-label select {
   display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
   margin-top: var(--pg-space-2);
   min-height: var(--pg-touch-min);
-  min-width: 7rem;
+  min-width: 0;
   padding: 0 var(--pg-space-3);
   border: 2px solid var(--pg-color-earth);
   border-radius: var(--pg-radius-control);
@@ -35,15 +64,16 @@
 
 .app-header h1 {
   margin: 0;
-  font-size: calc(var(--pg-font-display) * var(--pg-text-scale));
+  font-size: var(--pg-font-display);
   line-height: 1.2;
   color: var(--pg-color-grass-deep);
+  overflow-wrap: anywhere;
 }
 
 .lede {
   margin: var(--pg-space-2) 0 0;
   color: var(--pg-color-muted);
-  font-size: calc(var(--pg-font-caption) * var(--pg-text-scale));
+  font-size: var(--pg-font-caption);
 }
 
 .app-stage {
@@ -51,10 +81,12 @@
   grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem);
   gap: var(--pg-space-4);
   min-height: 0;
+  min-width: 0;
 }
 
 .canvas-host {
   min-height: 55vh;
+  min-width: 0;
   border-radius: var(--pg-radius-panel);
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--pg-color-earth) 20%, transparent);
@@ -73,11 +105,12 @@
   flex-direction: column;
   gap: var(--pg-space-3);
   align-self: start;
+  min-width: 0;
 }
 
 .hud-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--pg-space-2);
   margin: 0;
 }
@@ -87,24 +120,26 @@
   border-radius: var(--pg-radius-control);
   padding: var(--pg-space-3);
   text-align: center;
+  min-width: 0;
 }
 
 .hud-stats dt {
   margin: 0;
   color: var(--pg-color-muted);
-  font-size: calc(var(--pg-font-caption) * var(--pg-text-scale));
+  font-size: var(--pg-font-caption);
 }
 
 .hud-stats dd {
   margin: var(--pg-space-1) 0 0;
-  font-size: calc(var(--pg-font-hud) * var(--pg-text-scale));
+  font-size: var(--pg-font-hud);
   font-weight: 800;
 }
 
 .control-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--pg-space-2);
+  min-width: 0;
 }
 
 .control-stack {
@@ -115,13 +150,14 @@
 .hint {
   margin: 0;
   color: var(--pg-color-muted);
-  font-size: calc(var(--pg-font-caption) * var(--pg-text-scale));
+  font-size: var(--pg-font-caption);
 }
 
 .score-screen {
   display: grid;
   gap: var(--pg-space-4);
   align-content: start;
+  min-width: 0;
 }
 
 .app-header .control-row {
@@ -130,7 +166,11 @@
 
 @media (max-width: 900px) {
   .app-stage {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-header .control-row .pg-button {
+    padding-inline: var(--pg-space-1);
   }
 
   .canvas-host {
@@ -143,6 +183,21 @@
   }
 }
 
+@media (max-width: 390px) {
+  .app-shell {
+    padding: var(--pg-space-3);
+    padding-bottom: calc(var(--pg-space-3) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .app-header h1 {
+    font-size: var(--pg-font-title);
+  }
+
+  .scale-label select {
+    min-width: 0;
+  }
+}
+
 @media (orientation: landscape) and (max-height: 520px) {
   .app-shell {
     gap: var(--pg-space-2);
@@ -150,7 +205,7 @@
   }
 
   .app-header h1 {
-    font-size: calc(var(--pg-font-title) * var(--pg-text-scale));
+    font-size: var(--pg-font-title);
   }
 
   .app-stage {

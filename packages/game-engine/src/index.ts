@@ -59,3 +59,22 @@ export function recordScoreDecision(state: ScorecardState, event: ScoreDecisionE
     recordedEventIds: [...state.recordedEventIds, event.eventId],
   };
 }
+
+export interface RoundProgress {
+  readonly currentHoleIndex: number;
+  readonly score: ScorecardState;
+}
+
+export function createRound(playerId: string, holeIds: readonly string[]): RoundProgress {
+  if (holeIds.length === 0) throw new RangeError('라운드에는 홀이 하나 이상 필요합니다.');
+  return { currentHoleIndex: 0, score: createScorecard(playerId, holeIds) };
+}
+
+export function advanceRound(round: RoundProgress): RoundProgress | null {
+  const { currentHoleIndex, score } = round;
+  const next = currentHoleIndex + 1;
+  if (!score.scorecard.holes[currentHoleIndex]?.complete || next >= score.scorecard.holes.length) {
+    return null;
+  }
+  return { ...round, currentHoleIndex: next };
+}

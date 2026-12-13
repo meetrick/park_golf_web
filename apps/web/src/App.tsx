@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createGroundShotEnvironment, TICKS_PER_SECOND } from '@park-golf/physics-engine';
 import type { BallState } from '@park-golf/contracts';
+import { advanceRound } from '@park-golf/game-engine';
 import type { CharacterPose, CourseCameraMode } from '@park-golf/renderer';
 import {
   Button,
@@ -12,8 +13,8 @@ import {
 } from '@park-golf/ui';
 import { CourseCanvas } from './CourseCanvas';
 import { shouldIgnoreAimShortcut, shouldIgnorePlayShortcut } from './keyboardPlay';
-import { beginShot, clampPower, createInitialPlayState, finishShot, rotateHeading, type PlayPhase } from './playState';
-import { practiceCourse as course, practiceHole as hole } from './practiceCourse';
+import { beginShot, clampPower, createInitialPlayState, finishShot, goToNextHole, rotateHeading, type PlayPhase } from './playState';
+import { playableCourses, practice } from './playableCourses';
 import { applyTextScale } from './textScale';
 
 type AppScreen = 'play' | 'scorecard' | 'results';
@@ -28,7 +29,6 @@ function poseFromPhase(phase: PlayPhase): CharacterPose {
   return 'idle';
 }
 
-const environment = createGroundShotEnvironment(hole);
 const degrees = Math.PI / 180;
 
 const cameraModes: ReadonlyArray<{ id: CourseCameraMode; label: string }> = [
@@ -38,7 +38,12 @@ const cameraModes: ReadonlyArray<{ id: CourseCameraMode; label: string }> = [
 ];
 
 export function App() {
-  const [play, setPlay] = useState(() => createInitialPlayState(hole));
+  const [course, setCourse] = useState(practice);
+  const [play, setPlay] = useState(() => createInitialPlayState(practice));
+  const holeIndex = play.round.currentHoleIndex;
+  const hole = course.holes[holeIndex];
+  if (!hole) throw new RangeError('현재 홀의 코스 데이터가 없습니다.');
+  const environment = useMemo(() => createGroundShotEnvironment(hole), [hole]);
   const [cameraMode, setCameraMode] = useState<CourseCameraMode>('shot');
   const [reducedMotion, setReducedMotion] = useState(false);
   const [displayBall, setDisplayBall] = useState<BallState | null>(null);
@@ -83,12 +88,13 @@ export function App() {
     };
     frameId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(frameId);
-  }, [shot, reducedMotion]);
+  }, [environment, shot, reducedMotion]);
 
   const canAim = play.phase === 'ready';
   const powerPercent = Math.round(play.power * 100);
   const headingDeg = Math.round(rotateHeading(play.headingRad, 0) / degrees) % 360;
-  const scorecard = play.score.scorecard;
+  const scorecard = play.round.score.scorecard;
+  const canAdvance = advanceRound(play.round) !== null;
 
   const runShot = (): void => {
     if (!canAim) return;
@@ -121,11 +127,28 @@ export function App() {
     }
   };
 
-  const reset = (): void => {
-    setPlay(createInitialPlayState(hole));
+  const openPlayScreen = (): void => {
     setDisplayBall(null);
     setCameraMode('shot');
     setScreen('play');
+  };
+
+  const reset = (): void => {
+    setPlay(createInitialPlayState(course));
+    openPlayScreen();
+  };
+
+  const selectCourse = (id: string): void => {
+    const selection = playableCourses.find((option) => option.ref.id === id);
+    if (!selection || selection === course) return;
+    setCourse(selection);
+    setPlay(createInitialPlayState(selection));
+    openPlayScreen();
+  };
+
+  const nextHole = (): void => {
+    setPlay((current) => goToNextHole(course, current));
+    openPlayScreen();
   };
 
   useEffect(() => {
@@ -143,21 +166,38 @@ export function App() {
             <p className="lede">
               {course.name} · 기준 타수 {hole.par}타
             </p>
+            {course.holes.length > 1 && (
+              <p className="lede" aria-label="라운드 진행">홀 {holeIndex + 1} / {course.holes.length}</p>
+            )}
           </div>
-          <label className="pg-label scale-label">
-            글자 크기
-            <select
-              aria-label="글자 크기"
-              value={textScale}
-              onChange={(event) => setTextScale(Number(event.target.value) as TextScale)}
-            >
-              {textScaleOptions.map((scale) => (
-                <option key={scale} value={scale}>
-                  {Math.round(scale * 100)}%
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="app-header-options">
+            <label className="pg-label scale-label">
+              코스 선택
+              <select
+                value={course.ref.id}
+                disabled={play.phase === 'moving'}
+                onChange={(event) => selectCourse(event.target.value)}
+              >
+                {playableCourses.map((option) => (
+                  <option key={option.ref.id} value={option.ref.id}>{option.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="pg-label scale-label">
+              글자 크기
+              <select
+                aria-label="글자 크기"
+                value={textScale}
+                onChange={(event) => setTextScale(Number(event.target.value) as TextScale)}
+              >
+                {textScaleOptions.map((scale) => (
+                  <option key={scale} value={scale}>
+                    {Math.round(scale * 100)}%
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         </div>
         <StatusMessage status={play.phase === 'paused' ? 'error' : play.phase}>{play.statusText}</StatusMessage>
         <div className="control-row" role="navigation" aria-label="화면 전환">
@@ -196,7 +236,12 @@ export function App() {
 
       {screen === 'results' ? (
         <section className="pg-panel score-screen" aria-label="결과 화면">
-          <RoundResults scorecard={scorecard} courseName={course.name} onPlayAgain={reset} />
+          <RoundResults
+            scorecard={scorecard}
+            courseName={course.name}
+            {...(!canAdvance && { onPlayAgain: reset })}
+          />
+          {canAdvance && <Button onClick={nextHole}>다음 홀</Button>}
         </section>
       ) : null}
 
@@ -223,7 +268,7 @@ export function App() {
             <dl className="hud-stats">
               <div>
                 <dt>타수</dt>
-                <dd>{scorecard.holes[0]?.strokes ?? 0}</dd>
+                <dd>{scorecard.holes[holeIndex]?.strokes ?? 0}</dd>
               </div>
               <div>
                 <dt>방향</dt>

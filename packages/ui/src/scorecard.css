@@ -7,7 +7,7 @@
 .pg-scorecard h2,
 .pg-results h2 {
   margin: 0;
-  font-size: calc(var(--pg-font-title) * var(--pg-text-scale));
+  font-size: var(--pg-font-title);
   color: var(--pg-color-grass-deep);
 }
 
@@ -19,7 +19,7 @@
 .pg-scorecard__table {
   width: 100%;
   border-collapse: collapse;
-  font-size: calc(var(--pg-font-caption) * var(--pg-text-scale));
+  font-size: var(--pg-font-caption);
 }
 
 .pg-scorecard__table th,

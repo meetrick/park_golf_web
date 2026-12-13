@@ -64,11 +64,17 @@ test.describe('첫 플레이 가능 홀 브라우저 통합 검증 (#24)', () =>
     await shootButton.click();
 
     await expect(page.getByText('홀인! 2타입니다.')).toBeVisible();
+    const results = page.getByRole('region', { name: '결과 화면' });
+    await expect(results.getByRole('heading', { name: '라운드 결과' })).toBeVisible();
+    await expect(results.getByText(/총타 2타/)).toBeVisible();
+    await expect(results.getByRole('row', { name: /practice-hole-1.*완료/ })).toBeVisible();
     await expect(page.getByRole('button', { name: '다시 플레이' })).toBeVisible();
 
     // 다시 플레이 시 초기 상태로 복귀
     await page.getByRole('button', { name: '다시 플레이' }).click();
     await expect(page.getByText('방향과 세기를 고른 뒤 샷을 하세요.')).toBeVisible();
+    const strokeCount = page.locator('dt').filter({ hasText: /^타수$/ }).locator('xpath=following-sibling::dd');
+    await expect(strokeCount).toHaveText('0');
   });
 
   test('연습 경계 이탈 시 이전 위치 복귀와 1타 기록 및 다시 시작을 검증한다', async ({ page }) => {

@@ -36,6 +36,7 @@
   background:
     linear-gradient(180deg, var(--pg-color-sky) 0%, var(--pg-color-surface) 42%, #e7f0e4 100%);
   font-family: var(--pg-font-family);
+  /* rem 기준 배율은 여기서만 적용. 자식은 토큰 rem을 그대로 쓴다. */
   font-size: calc(var(--pg-font-body) * var(--pg-text-scale));
   line-height: 1.5;
 }
@@ -80,7 +81,7 @@ body {
   background: var(--pg-color-grass-deep);
   color: var(--pg-color-ball);
   font: inherit;
-  font-size: calc(var(--pg-font-body) * var(--pg-text-scale));
+  font-size: var(--pg-font-body);
   font-weight: 700;
   letter-spacing: 0.01em;
   cursor: pointer;
@@ -115,7 +116,7 @@ body {
   align-items: center;
   gap: var(--pg-space-2);
   min-height: var(--pg-touch-min);
-  font-size: calc(var(--pg-font-hud) * var(--pg-text-scale));
+  font-size: var(--pg-font-hud);
   font-weight: 700;
 }
 
@@ -154,6 +155,6 @@ body {
   display: block;
   margin-bottom: var(--pg-space-2);
   color: var(--pg-color-muted);
-  font-size: calc(var(--pg-font-caption) * var(--pg-text-scale));
+  font-size: var(--pg-font-caption);
   font-weight: 600;
 }
