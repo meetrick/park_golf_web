@@ -61,3 +61,28 @@ export {
   createFirebaseEmulatorLeaderboardBackend,
   type FirebaseEmulatorLeaderboardBackend,
 } from './firebaseEmulatorAdapter';
+
+export {
+  computeNextServerFollowUpPayload,
+  createInMemoryMatchBackend,
+  createOnlineMatchService,
+  normalizeInviteCode,
+  toMatchDefinition,
+  type CreatePrivateMatchInput,
+  type JoinPrivateMatchInput,
+  type MatchBackend,
+  type MatchLobbyStatus,
+  type MatchPresenceRecord,
+  type MatchReconnectResult,
+  type MatchRecord,
+  type MatchResolutionResult,
+  type MatchResult,
+  type MatchServiceErrorCode,
+  type MatchShotSubmitResult,
+  type OnlineMatchService,
+  type OnlineMatchServiceOptions,
+  type ReconnectMatchInput,
+  type ResolveMatchShotInput,
+} from './matchService';
+
+export { createFirebaseEmulatorMatchBackend } from './firebaseEmulatorMatchBackend';
