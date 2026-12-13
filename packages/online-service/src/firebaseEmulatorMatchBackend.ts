@@ -11,6 +11,7 @@ import {
 } from './emulatorConfig';
 import { createFirebaseEmulatorAuthAdapter } from './firebaseEmulatorAdapter';
 import {
+  checkResolutionReceipts,
   computeNextServerFollowUpPayload,
   toMatchDefinition,
   type MatchBackend,
@@ -503,15 +504,28 @@ export function createFirebaseEmulatorMatchBackend(
             };
           }
 
-          const existingResolved = docs.get(resolvedReceiptPath) as MultiplayerEvent | null;
-          if (existingResolved) {
-            const existingFollowUp = docs.get(followUpReceiptPath) as MultiplayerEvent | null;
+          const receiptCheck = checkResolutionReceipts(
+            input,
+            (docs.get(resolvedReceiptPath) as MultiplayerEvent | null) ?? null,
+            (docs.get(followUpReceiptPath) as MultiplayerEvent | null) ?? null,
+          );
+          if (receiptCheck.kind === 'conflict') {
+            return {
+              kind: 'done',
+              result: {
+                ok: false,
+                code: 'id-conflict',
+                message: '결과 또는 후속 이벤트 ID가 이미 다른 이벤트에 예약되어 있습니다.',
+              },
+            };
+          }
+          if (receiptCheck.kind === 'duplicate') {
             return {
               kind: 'done',
               result: {
                 ok: true,
                 value: {
-                  events: existingFollowUp ? [existingResolved, existingFollowUp] : [existingResolved],
+                  events: receiptCheck.events,
                   state: raw.state,
                   status: raw.status,
                 },

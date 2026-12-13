@@ -237,6 +237,88 @@ function generateDefaultInviteCode(): string {
   return code;
 }
 
+export function sameShotResult(a: ShotResult, b: ShotResult): boolean {
+  if (
+    a.shotId !== b.shotId ||
+    a.elapsedTicks !== b.elapsedTicks ||
+    a.ball.phase !== b.ball.phase ||
+    a.ball.positionM.x !== b.ball.positionM.x ||
+    a.ball.positionM.y !== b.ball.positionM.y ||
+    a.ball.positionM.z !== b.ball.positionM.z ||
+    a.ball.velocityMps.x !== b.ball.velocityMps.x ||
+    a.ball.velocityMps.y !== b.ball.velocityMps.y ||
+    a.ball.velocityMps.z !== b.ball.velocityMps.z ||
+    a.physicsEvents.length !== b.physicsEvents.length ||
+    a.ruleEvents.length !== b.ruleEvents.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.physicsEvents.length; i += 1) {
+    const p1 = a.physicsEvents[i]!;
+    const p2 = b.physicsEvents[i]!;
+    if (p1.tick !== p2.tick || p1.type !== p2.type) return false;
+    if (p1.type === 'surface-changed' && p2.type === 'surface-changed' && p1.surface !== p2.surface) {
+      return false;
+    }
+    if (p1.type === 'ball-collision' && p2.type === 'ball-collision' && p1.objectId !== p2.objectId) {
+      return false;
+    }
+  }
+  for (let i = 0; i < a.ruleEvents.length; i += 1) {
+    const r1 = a.ruleEvents[i]!;
+    const r2 = b.ruleEvents[i]!;
+    if (r1.type !== r2.type) return false;
+    if (r1.type === 'penalty-applied' && r2.type === 'penalty-applied') {
+      if (r1.penalty.ruleId !== r2.penalty.ruleId || r1.penalty.strokes !== r2.penalty.strokes) {
+        return false;
+      }
+    }
+    if (r1.type === 'ball-relocated' && r2.type === 'ball-relocated') {
+      if (
+        r1.ruleId !== r2.ruleId ||
+        r1.positionM.x !== r2.positionM.x ||
+        r1.positionM.y !== r2.positionM.y ||
+        r1.positionM.z !== r2.positionM.z
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export type ResolutionReceiptCheck =
+  | { readonly kind: 'proceed' }
+  | { readonly kind: 'duplicate'; readonly events: readonly [MultiplayerEvent, MultiplayerEvent] }
+  | { readonly kind: 'conflict' };
+
+export function checkResolutionReceipts(
+  input: ResolveMatchShotInput,
+  existingResolved: MultiplayerEvent | null,
+  existingFollowUp: MultiplayerEvent | null,
+): ResolutionReceiptCheck {
+  if (!existingResolved && !existingFollowUp) {
+    return { kind: 'proceed' };
+  }
+  if (
+    existingResolved &&
+    existingFollowUp &&
+    existingResolved.matchId === input.matchId &&
+    existingResolved.eventId === input.eventId &&
+    existingResolved.payload.type === 'shot-resolved' &&
+    sameShotResult(existingResolved.payload.result, input.result) &&
+    existingFollowUp.matchId === input.matchId &&
+    existingFollowUp.eventId === input.followUpEventId &&
+    existingFollowUp.sequence === existingResolved.sequence + 1 &&
+    (existingFollowUp.payload.type === 'turn-changed' ||
+      existingFollowUp.payload.type === 'hole-changed' ||
+      existingFollowUp.payload.type === 'match-completed')
+  ) {
+    return { kind: 'duplicate', events: [existingResolved, existingFollowUp] };
+  }
+  return { kind: 'conflict' };
+}
+
 export function computeNextServerFollowUpPayload(
   definition: MatchDefinition,
   stateAfterResolution: MatchState,
@@ -422,6 +504,22 @@ export function createOnlineMatchService(
         };
       }
 
+      if (input.checkpoint === null) {
+        if (input.afterSequence !== 0) {
+          return {
+            ok: false,
+            code: 'invalid-sequence',
+            message: '체크포인트 없이 재접속할 때는 afterSequence가 0이어야 합니다.',
+          };
+        }
+      } else if (input.afterSequence !== input.checkpoint.lastSequence) {
+        return {
+          ok: false,
+          code: 'invalid-sequence',
+          message: 'afterSequence는 전달한 체크포인트의 lastSequence와 일치해야 합니다.',
+        };
+      }
+
       const fetched = await backend.readMatchAndEventsAsClient(
         idToken!,
         input.matchId.trim(),
@@ -435,6 +533,14 @@ export function createOnlineMatchService(
           ok: false,
           code: 'NOT_A_MEMBER',
           message: '매치 참가자만 재접속 이벤트를 조회할 수 있습니다.',
+        };
+      }
+
+      if (input.afterSequence > match.lastEventSequence) {
+        return {
+          ok: false,
+          code: 'invalid-sequence',
+          message: `요청 순번(${input.afterSequence})이 서버 최신 순번(${match.lastEventSequence})을 초과했습니다.`,
         };
       }
 
@@ -642,13 +748,23 @@ export function createInMemoryMatchBackend(tokenVerifier: TokenVerifier): MatchB
       }
 
       const eventReceipts = eventReceiptsByMatch.get(input.matchId)!;
-      const existingResolved = eventReceipts.get(input.eventId);
-      if (existingResolved) {
-        const followUp = eventReceipts.get(input.followUpEventId);
+      const receiptCheck = checkResolutionReceipts(
+        input,
+        eventReceipts.get(input.eventId) ?? null,
+        eventReceipts.get(input.followUpEventId) ?? null,
+      );
+      if (receiptCheck.kind === 'conflict') {
+        return {
+          ok: false,
+          code: 'id-conflict',
+          message: '결과 또는 후속 이벤트 ID가 이미 다른 이벤트에 예약되어 있습니다.',
+        };
+      }
+      if (receiptCheck.kind === 'duplicate') {
         return {
           ok: true,
           value: {
-            events: followUp ? [existingResolved, followUp] : [existingResolved],
+            events: receiptCheck.events,
             state: match.state,
             status: match.status,
           },

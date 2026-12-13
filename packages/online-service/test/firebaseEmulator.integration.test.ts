@@ -731,11 +731,11 @@ describe.runIf(RUN_LIVE_EMULATOR)(
       expect(hostConflict.ok).toBe(false);
       if (!hostConflict.ok) expect(hostConflict.code).toBe('id-conflict');
 
-      // 4. 서버 샷 결과 반영(홀인 -> playerB 차례) 후 타순이 넘어가도 이전 샷 재시도는 duplicate
-      const resHost = await matchService.recordServerShotResolution({
+      // 4. 서버 결과 반영 시 이전 샷 수락 ID 재사용 충돌 차단(id-conflict) 및 기존 수락 원장 보존 검증
+      const followUpConflict = await matchService.recordServerShotResolution({
         matchId,
-        eventId: 'emu-res-host-1',
-        followUpEventId: 'emu-turn-b',
+        eventId: 'emu-res-conflict-1',
+        followUpEventId: 'emu-evt-host-1',
         result: {
           shotId: 'emu-shot-host-1',
           ball: { phase: 'holed', positionM: { x: 0, y: 0.05, z: -45 }, velocityMps: { x: 0, y: 0, z: 0 } },
@@ -744,7 +744,48 @@ describe.runIf(RUN_LIVE_EMULATOR)(
           ruleEvents: [],
         },
       });
+      expect(followUpConflict.ok).toBe(false);
+      if (!followUpConflict.ok) expect(followUpConflict.code).toBe('id-conflict');
+
+      const stillHostDupBeforeResolve = await matchService.submitMatchShot(host.value.idToken, hostShotReq);
+      expect(
+        stillHostDupBeforeResolve.ok &&
+          stillHostDupBeforeResolve.status === 'duplicate' &&
+          stillHostDupBeforeResolve.event.sequence === 2,
+      ).toBe(true);
+
+      // 정상 서버 샷 결과 반영(홀인 -> playerB 차례) 후 동일 쌍 재시도는 멱등, 다른 결과 재시도는 id-conflict
+      const hostShotResult = {
+        shotId: 'emu-shot-host-1',
+        ball: { phase: 'holed' as const, positionM: { x: 0, y: 0.05, z: -45 }, velocityMps: { x: 0, y: 0, z: 0 } },
+        elapsedTicks: 80,
+        physicsEvents: [{ tick: 80, type: 'ball-holed' as const }],
+        ruleEvents: [],
+      };
+      const resHost = await matchService.recordServerShotResolution({
+        matchId,
+        eventId: 'emu-res-host-1',
+        followUpEventId: 'emu-turn-b',
+        result: hostShotResult,
+      });
       expect(resHost.ok).toBe(true);
+
+      const resHostRetry = await matchService.recordServerShotResolution({
+        matchId,
+        eventId: 'emu-res-host-1',
+        followUpEventId: 'emu-turn-b',
+        result: hostShotResult,
+      });
+      expect(resHostRetry.ok).toBe(true);
+
+      const resHostDiff = await matchService.recordServerShotResolution({
+        matchId,
+        eventId: 'emu-res-host-1',
+        followUpEventId: 'emu-turn-b',
+        result: { ...hostShotResult, elapsedTicks: 99 },
+      });
+      expect(resHostDiff.ok).toBe(false);
+      if (!resHostDiff.ok) expect(resHostDiff.code).toBe('id-conflict');
 
       const lateDup = await matchService.submitMatchShot(host.value.idToken, hostShotReq);
       expect(lateDup.ok && lateDup.status === 'duplicate' && lateDup.event.sequence === 2).toBe(true);
@@ -800,6 +841,31 @@ describe.runIf(RUN_LIVE_EMULATOR)(
         expect(fullReplay.value.state?.lastSequence).toBe(7);
         expect(fullReplay.value.state?.turn).toBeNull();
       }
+
+      // 7. 재접속 순번 불일치 거부 검증 (체크포인트 없이 afterSequence>0, 체크포인트 불일치, 서버 순번 초과)
+      const invalidNullCkpt = await matchService.reconnectMatch(host.value.idToken, {
+        matchId,
+        afterSequence: 7,
+        checkpoint: null,
+      });
+      expect(invalidNullCkpt.ok).toBe(false);
+      if (!invalidNullCkpt.ok) expect(invalidNullCkpt.code).toBe('invalid-sequence');
+
+      const invalidCkptSeq = await matchService.reconnectMatch(host.value.idToken, {
+        matchId,
+        afterSequence: 3,
+        checkpoint: checkpointSeq2,
+      });
+      expect(invalidCkptSeq.ok).toBe(false);
+      if (!invalidCkptSeq.ok) expect(invalidCkptSeq.code).toBe('invalid-sequence');
+
+      const beyondSeq = await matchService.reconnectMatch(host.value.idToken, {
+        matchId,
+        afterSequence: 10,
+        checkpoint: { ...checkpointSeq2, lastSequence: 10 },
+      });
+      expect(beyondSeq.ok).toBe(false);
+      if (!beyondSeq.ok) expect(beyondSeq.code).toBe('invalid-sequence');
     }, 20_000);
   },
 );
