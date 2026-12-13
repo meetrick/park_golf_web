@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /**
  * GitHub Pages 배포 경로(/park_golf_web/)를 그대로 재현하는 로컬 루프백 정적 서버.
- * /park_golf_web/ 외부 경로 요청은 404를 반환하여 잘못된 절대 경로 에셋 참조를 즉시 검출합니다.
+ * /park_golf_web/ 외부 경로 요청이나 빌드 디렉터리 경계 이탈 요청은 모두 404를 반환합니다.
  */
 import { createServer } from 'node:http';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { extname, join, normalize, resolve } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const DIST_DIR = resolve(import.meta.dirname, '../../apps/web/dist');
-const BASE_PATH = '/park_golf_web';
+const DEFAULT_DIST_DIR = resolve(import.meta.dirname, '../../apps/web/dist');
+const DEFAULT_BASE_PATH = '/park_golf_web';
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.E2E_PORT ?? 4175);
 
@@ -23,39 +24,122 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
 };
 
-if (!existsSync(join(DIST_DIR, 'index.html'))) {
-  console.error(`빌드 산출물이 없습니다: ${DIST_DIR}. 먼저 PAGES_BASE_PATH=/park_golf_web/ pnpm build를 실행하세요.`);
-  process.exit(1);
+/**
+ * 경로 구성 요소(path segment) 기준으로 candidatePath가 rootDir 내부에 있는지 검사한다.
+ * 단순 문자열 접두사 비교(startsWith)와 달리 형제 디렉터리(예: dist-secret) 우회를 차단한다.
+ */
+export function isPathInsideDirectory(rootDir, candidatePath) {
+  const rel = relative(resolve(rootDir), resolve(candidatePath));
+  if (rel === '' || isAbsolute(rel)) {
+    return false;
+  }
+  const segments = rel.split(sep);
+  return segments[0] !== '..' && !segments.includes('..');
 }
 
-const server = createServer((req, res) => {
-  const urlPath = (req.url ?? '/').split('?')[0] ?? '/';
-  if (urlPath === BASE_PATH) {
-    res.writeHead(302, { Location: `${BASE_PATH}/` });
-    res.end();
-    return;
+/**
+ * 요청 URL 경로를 distDir 내부의 실제 파일 경로로 안전하게 해석한다.
+ * 경계 이탈, 잘못된 인코딩, 디렉터리, 심볼릭 링크 탈출 등은 모두 null을 반환한다.
+ */
+export function resolveStaticAssetPath(distDir, rawUrlPath, basePath = DEFAULT_BASE_PATH) {
+  const urlPath = (rawUrlPath ?? '/').split('?')[0] ?? '/';
+  if (!urlPath.startsWith(`${basePath}/`)) {
+    return null;
   }
 
-  if (!urlPath.startsWith(`${BASE_PATH}/`)) {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end(`Not Found (expected prefix ${BASE_PATH}/)`);
-    return;
+  const encodedRelative = urlPath.slice(basePath.length + 1);
+  let decodedRelative = 'index.html';
+  if (encodedRelative.length > 0) {
+    try {
+      decodedRelative = decodeURIComponent(encodedRelative);
+    } catch {
+      return null;
+    }
   }
 
-  const relativePath = urlPath.slice(BASE_PATH.length + 1) || 'index.html';
-  const safePath = normalize(relativePath).replace(/^(\.\.(\/|\\|$))+/, '');
-  const fullPath = resolve(DIST_DIR, safePath);
-  if (!fullPath.startsWith(DIST_DIR) || !existsSync(fullPath) || statSync(fullPath).isDirectory()) {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end(`Asset not found: ${urlPath}`);
-    return;
+  if (
+    decodedRelative.includes('\0') ||
+    decodedRelative.includes('\\') ||
+    decodedRelative.startsWith('/')
+  ) {
+    return null;
   }
 
-  const contentType = MIME_TYPES[extname(fullPath)] ?? 'application/octet-stream';
-  res.writeHead(200, { 'Content-Type': contentType });
-  res.end(readFileSync(fullPath));
-});
+  const urlSegments = decodedRelative.split('/');
+  if (urlSegments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    return null;
+  }
 
-server.listen(PORT, HOST, () => {
-  console.log(`Serving ${DIST_DIR} at http://${HOST}:${PORT}${BASE_PATH}/`);
-});
+  if (!existsSync(distDir)) {
+    return null;
+  }
+
+  const canonicalRoot = realpathSync(distDir);
+  const candidatePath = resolve(canonicalRoot, ...urlSegments);
+  if (!isPathInsideDirectory(canonicalRoot, candidatePath) || !existsSync(candidatePath)) {
+    return null;
+  }
+
+  const canonicalFile = realpathSync(candidatePath);
+  if (!isPathInsideDirectory(canonicalRoot, canonicalFile)) {
+    return null;
+  }
+
+  if (!statSync(canonicalFile).isFile()) {
+    return null;
+  }
+
+  return canonicalFile;
+}
+
+export function createStaticRequestHandler({
+  distDir = DEFAULT_DIST_DIR,
+  basePath = DEFAULT_BASE_PATH,
+} = {}) {
+  return (req, res) => {
+    const urlPath = (req.url ?? '/').split('?')[0] ?? '/';
+    if (urlPath === basePath) {
+      res.writeHead(302, { Location: `${basePath}/` });
+      res.end();
+      return;
+    }
+
+    if (!urlPath.startsWith(`${basePath}/`)) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(`Not Found (expected prefix ${basePath}/)`);
+      return;
+    }
+
+    const fullPath = resolveStaticAssetPath(distDir, urlPath, basePath);
+    if (!fullPath) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(`Asset not found: ${urlPath}`);
+      return;
+    }
+
+    const contentType = MIME_TYPES[extname(fullPath)] ?? 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': contentType });
+    res.end(readFileSync(fullPath));
+  };
+}
+
+export function createStaticServer(options = {}) {
+  return createServer(createStaticRequestHandler(options));
+}
+
+const isEntrypoint =
+  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isEntrypoint) {
+  if (!existsSync(join(DEFAULT_DIST_DIR, 'index.html'))) {
+    console.error(
+      `빌드 산출물이 없습니다: ${DEFAULT_DIST_DIR}. 먼저 PAGES_BASE_PATH=/park_golf_web/ pnpm build를 실행하세요.`,
+    );
+    process.exit(1);
+  }
+
+  const server = createStaticServer({ distDir: DEFAULT_DIST_DIR, basePath: DEFAULT_BASE_PATH });
+  server.listen(PORT, HOST, () => {
+    console.log(`Serving ${DEFAULT_DIST_DIR} at http://${HOST}:${PORT}${DEFAULT_BASE_PATH}/`);
+  });
+}
