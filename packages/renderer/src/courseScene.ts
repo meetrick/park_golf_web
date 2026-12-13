@@ -18,7 +18,7 @@ import {
   createSoftCharacter,
   type CharacterPose,
 } from './character';
-import { stanceBesideBall } from './characterStance';
+import { stanceBesideBall, stepStancePosition } from './characterStance';
 import {
   createFlagstick,
   createSoftBall,
@@ -253,11 +253,11 @@ export class CourseScene {
   }
 
   private stepCharacterTowardStance(): void {
-    if (this.reducedMotion) {
-      this.character.position.copy(this.characterTarget);
-      return;
-    }
-    this.character.position.lerp(this.characterTarget, 0.14);
+    const next = stepStancePosition(this.character.position, this.characterTarget, {
+      ballPhase: this.ballPhase,
+      reducedMotion: this.reducedMotion,
+    });
+    this.character.position.set(next.x, next.y, next.z);
   }
 
   private applyCamera(): void {
