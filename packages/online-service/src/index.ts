@@ -10,3 +10,36 @@ export {
   type LocalEmulatorConfigInput,
   type VersionScopeRef,
 } from './emulatorConfig';
+
+export {
+  createGuestSession,
+  createOptionalAuthService,
+  validateUserProfileInput,
+  type AccessibilityPreset,
+  type AuthenticatedSession,
+  type AuthErrorCode,
+  type AuthProviderKind,
+  type AuthResult,
+  type AuthSession,
+  type GuestAuthSession,
+  type OptionalAuthService,
+  type OptionalAuthServiceOptions,
+  type PreferredLanguage,
+  type SignInInput,
+  type UserProfile,
+  type UserProfileInput,
+} from './authService';
+
+export {
+  createLeaderboardService,
+  type LeaderboardActor,
+  type LeaderboardEntry,
+  type LeaderboardErrorCode,
+  type LeaderboardQueryResult,
+  type LeaderboardScope,
+  type LeaderboardService,
+  type ScoreSubmissionResult,
+  type ScoreVerificationRecord,
+  type ScoreVerificationStatus,
+  type VerifiedRoundSubmission,
+} from './leaderboardService';
