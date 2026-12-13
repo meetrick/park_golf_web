@@ -349,5 +349,95 @@ describe.runIf(RUN_LIVE_EMULATOR)('로컬 Firebase Emulator Auth + Firestore Rul
     if (finalBoard.ok) {
       expect(finalBoard.entries.find((e) => e.uid === signInB.value.uid)?.bestStrokes).toBe(4);
     }
+
+    // 11. 커밋 요청 전 연결 예외(throw) 주입 시 롤백으로 잠금 해제 후 동일 라운드 재시도 즉시 성공 검증
+    let throwBeforeNextCommit = false;
+    let loseResponseAfterNextCommit = false;
+    const exceptionFaultBackend = createFirebaseEmulatorLeaderboardBackend(
+      config,
+      async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (throwBeforeNextCommit && url.endsWith(':commit')) {
+          throwBeforeNextCommit = false;
+          throw new Error('ECONNRESET before commit');
+        }
+        if (loseResponseAfterNextCommit && url.endsWith(':commit')) {
+          loseResponseAfterNextCommit = false;
+          // 서버 커밋은 실제 성공시키고 응답만 유실된 상황을 재현
+          const realRes = await fetch(input, init);
+          expect(realRes.ok).toBe(true);
+          throw new Error('Socket closed after commit');
+        }
+        return fetch(input, init);
+      },
+    );
+    const exceptionLeaderboard = createLeaderboardService({
+      backend: exceptionFaultBackend,
+      courseCatalog,
+    });
+
+    const roundConnErrId = `emu-conn-err-4-${suffix}`;
+    await exceptionFaultBackend.seedTrustedRound({
+      roundId: roundConnErrId,
+      uid: reloginA.value.uid,
+      displayName: '박철수-EN',
+      course: songdoCourse.ref,
+      ruleset,
+      scorecard: { playerId: reloginA.value.uid, holes: makeHoles([1, 1, 2]) },
+      submittedAt: '2026-12-13T03:20:00.000Z',
+      verification: {
+        status: 'verified',
+        verifiedBy: 'emulator-verifier',
+        verifiedAt: '2026-12-13T03:20:01.000Z',
+      },
+    });
+
+    throwBeforeNextCommit = true;
+    const connErrRes = await exceptionLeaderboard.submitVerifiedRound(
+      reloginA.value.idToken,
+      roundConnErrId,
+    );
+    expect(connErrRes.ok).toBe(false);
+    if (!connErrRes.ok) expect(connErrRes.code).toBe('BACKEND_UNAVAILABLE');
+
+    // 잠금이 즉시 해제되었으므로 타임아웃 없이 동일 라운드 재시도가 recorded(4타)로 성공해야 한다
+    const afterConnErrRetry = await exceptionLeaderboard.submitVerifiedRound(
+      reloginA.value.idToken,
+      roundConnErrId,
+    );
+    expect(afterConnErrRetry.ok && afterConnErrRetry.status === 'recorded').toBe(true);
+    if (afterConnErrRetry.ok) expect(afterConnErrRetry.entry.bestStrokes).toBe(4);
+
+    // 12. 서버 커밋 성공 후 응답만 유실된 경우 동일 라운드 재제출이 duplicate로 멱등 반환되는지 검증
+    const roundLostRespId = `emu-lost-resp-3-${suffix}`;
+    await exceptionFaultBackend.seedTrustedRound({
+      roundId: roundLostRespId,
+      uid: reloginA.value.uid,
+      displayName: '박철수-EN',
+      course: songdoCourse.ref,
+      ruleset,
+      scorecard: { playerId: reloginA.value.uid, holes: makeHoles([1, 1, 1]) },
+      submittedAt: '2026-12-13T03:30:00.000Z',
+      verification: {
+        status: 'verified',
+        verifiedBy: 'emulator-verifier',
+        verifiedAt: '2026-12-13T03:30:01.000Z',
+      },
+    });
+
+    loseResponseAfterNextCommit = true;
+    const lostRespRes = await exceptionLeaderboard.submitVerifiedRound(
+      reloginA.value.idToken,
+      roundLostRespId,
+    );
+    expect(lostRespRes.ok).toBe(false);
+    if (!lostRespRes.ok) expect(lostRespRes.code).toBe('BACKEND_UNAVAILABLE');
+
+    const idempotentRetry = await exceptionLeaderboard.submitVerifiedRound(
+      reloginA.value.idToken,
+      roundLostRespId,
+    );
+    expect(idempotentRetry.ok && idempotentRetry.status === 'duplicate').toBe(true);
+    if (idempotentRetry.ok) expect(idempotentRetry.entry.bestStrokes).toBe(3);
   }, 20_000);
 });

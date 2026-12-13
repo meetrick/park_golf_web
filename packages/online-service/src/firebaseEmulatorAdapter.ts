@@ -358,142 +358,157 @@ export function createFirebaseEmulatorLeaderboardBackend(
       const processedPath = `${candidate.scopePath}/processedRounds/${encodeURIComponent(candidate.roundId)}`;
 
       for (let attempt = 0; attempt < MAX_TX_ATTEMPTS; attempt += 1) {
-        const beginRes = await fetchImpl(`${firestoreBase}:beginTransaction`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: 'Bearer owner',
-          },
-          body: JSON.stringify({ options: { readWrite: {} } }),
-        });
-        if (!beginRes.ok) {
-          return {
-            ok: false,
-            code: 'BACKEND_UNAVAILABLE',
-            message: `Firestore 트랜잭션 시작 실패 (${beginRes.status}): ${await beginRes.text()}`,
-          };
-        }
+        let transaction: string | null = null;
+        let committed = false;
 
-        const { transaction } = (await beginRes.json()) as { transaction?: string };
-        if (!transaction) {
-          return {
-            ok: false,
-            code: 'BACKEND_UNAVAILABLE',
-            message: 'Firestore 트랜잭션 토큰을 받지 못했습니다.',
-          };
-        }
-
-        const processedDocName = `${documentNamePrefix}/${processedPath}`;
-        const entryDocName = `${documentNamePrefix}/${candidate.entryPath}`;
-
-        const batchGetRes = await fetchImpl(`${firestoreBase}:batchGet`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: 'Bearer owner',
-          },
-          body: JSON.stringify({
-            documents: [processedDocName, entryDocName],
-            transaction,
-          }),
-        });
-
-        if (batchGetRes.status === 409) {
-          await rollbackTransaction(transaction);
-          continue;
-        }
-        if (!batchGetRes.ok) {
-          await rollbackTransaction(transaction);
-          return {
-            ok: false,
-            code: 'BACKEND_UNAVAILABLE',
-            message: `트랜잭션 batchGet 조회 실패 (${batchGetRes.status}): ${await batchGetRes.text()}`,
-          };
-        }
-
-        const batchResults = (await batchGetRes.json()) as Array<{
-          readonly found?: FirestoreDocument;
-          readonly missing?: string;
-        }>;
-        const processedDoc = batchResults.find((item) => item.found?.name === processedDocName)?.found ?? null;
-        const entryDoc = batchResults.find((item) => item.found?.name === entryDocName)?.found ?? null;
-        const existingEntry = entryDoc ? parseStoredEntry(entryDoc) : null;
-
-        if (processedDoc) {
-          const processedRaw = fromFirestoreFields(processedDoc.fields ?? {});
-          const processedOwner = typeof processedRaw.uid === 'string' ? processedRaw.uid : null;
-          await rollbackTransaction(transaction);
-
-          if (processedOwner !== candidate.uid) {
-            return {
-              ok: false,
-              code: 'FORBIDDEN_UID_MISMATCH',
-              message: '다른 사용자가 이미 처리한 라운드 ID입니다.',
-            };
-          }
-          if (!existingEntry) {
+        try {
+          const beginRes = await fetchImpl(`${firestoreBase}:beginTransaction`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer owner',
+            },
+            body: JSON.stringify({ options: { readWrite: {} } }),
+          });
+          if (!beginRes.ok) {
             return {
               ok: false,
               code: 'BACKEND_UNAVAILABLE',
-              message: '기존 순위표 항목이 누락되었습니다.',
+              message: `Firestore 트랜잭션 시작 실패 (${beginRes.status}): ${await beginRes.text()}`,
             };
           }
-          return { ok: true, status: 'duplicate', record: existingEntry };
-        }
 
-        const shouldUpdateEntry =
-          !existingEntry || candidate.bestStrokes < existingEntry.bestStrokes;
+          const beginPayload = (await beginRes.json()) as { transaction?: string };
+          if (!beginPayload.transaction) {
+            return {
+              ok: false,
+              code: 'BACKEND_UNAVAILABLE',
+              message: 'Firestore 트랜잭션 토큰을 받지 못했습니다.',
+            };
+          }
+          transaction = beginPayload.transaction;
 
-        const writes: Array<{
-          readonly update: {
-            readonly name: string;
-            readonly fields: Record<string, FirestoreValue>;
-          };
-        }> = [
-          {
-            update: {
-              name: `${documentNamePrefix}/${processedPath}`,
-              fields: toFirestoreFields({ uid: candidate.uid, roundId: candidate.roundId }),
+          const processedDocName = `${documentNamePrefix}/${processedPath}`;
+          const entryDocName = `${documentNamePrefix}/${candidate.entryPath}`;
+
+          const batchGetRes = await fetchImpl(`${firestoreBase}:batchGet`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer owner',
             },
-          },
-        ];
-
-        if (shouldUpdateEntry) {
-          writes.push({
-            update: {
-              name: `${documentNamePrefix}/${candidate.entryPath}`,
-              fields: toFirestoreFields(candidate as unknown as Record<string, unknown>),
-            },
+            body: JSON.stringify({
+              documents: [processedDocName, entryDocName],
+              transaction,
+            }),
           });
-        }
 
-        const commitRes = await fetchImpl(`${firestoreBase}:commit`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: 'Bearer owner',
-          },
-          body: JSON.stringify({ transaction, writes }),
-        });
+          if (batchGetRes.status === 409) {
+            continue;
+          }
+          if (!batchGetRes.ok) {
+            return {
+              ok: false,
+              code: 'BACKEND_UNAVAILABLE',
+              message: `트랜잭션 batchGet 조회 실패 (${batchGetRes.status}): ${await batchGetRes.text()}`,
+            };
+          }
 
-        if (commitRes.status === 409) {
-          await rollbackTransaction(transaction);
-          continue;
-        }
-        if (!commitRes.ok) {
-          await rollbackTransaction(transaction);
+          const batchResults = (await batchGetRes.json()) as Array<{
+            readonly found?: FirestoreDocument;
+            readonly missing?: string;
+          }>;
+          const processedDoc =
+            batchResults.find((item) => item.found?.name === processedDocName)?.found ?? null;
+          const entryDoc =
+            batchResults.find((item) => item.found?.name === entryDocName)?.found ?? null;
+          const existingEntry = entryDoc ? parseStoredEntry(entryDoc) : null;
+
+          if (processedDoc) {
+            const processedRaw = fromFirestoreFields(processedDoc.fields ?? {});
+            const processedOwner = typeof processedRaw.uid === 'string' ? processedRaw.uid : null;
+
+            if (processedOwner !== candidate.uid) {
+              return {
+                ok: false,
+                code: 'FORBIDDEN_UID_MISMATCH',
+                message: '다른 사용자가 이미 처리한 라운드 ID입니다.',
+              };
+            }
+            if (!existingEntry) {
+              return {
+                ok: false,
+                code: 'BACKEND_UNAVAILABLE',
+                message: '기존 순위표 항목이 누락되었습니다.',
+              };
+            }
+            return { ok: true, status: 'duplicate', record: existingEntry };
+          }
+
+          const shouldUpdateEntry =
+            !existingEntry || candidate.bestStrokes < existingEntry.bestStrokes;
+
+          const writes: Array<{
+            readonly update: {
+              readonly name: string;
+              readonly fields: Record<string, FirestoreValue>;
+            };
+          }> = [
+            {
+              update: {
+                name: `${documentNamePrefix}/${processedPath}`,
+                fields: toFirestoreFields({ uid: candidate.uid, roundId: candidate.roundId }),
+              },
+            },
+          ];
+
+          if (shouldUpdateEntry) {
+            writes.push({
+              update: {
+                name: `${documentNamePrefix}/${candidate.entryPath}`,
+                fields: toFirestoreFields(candidate as unknown as Record<string, unknown>),
+              },
+            });
+          }
+
+          const commitRes = await fetchImpl(`${firestoreBase}:commit`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer owner',
+            },
+            body: JSON.stringify({ transaction, writes }),
+          });
+
+          if (commitRes.status === 409) {
+            continue;
+          }
+          if (!commitRes.ok) {
+            return {
+              ok: false,
+              code: 'BACKEND_UNAVAILABLE',
+              message: `Firestore 트랜잭션 커밋 실패 (${commitRes.status}): ${await commitRes.text()}`,
+            };
+          }
+
+          committed = true;
+          return {
+            ok: true,
+            status: shouldUpdateEntry ? 'recorded' : 'not-improved',
+            record: shouldUpdateEntry ? candidate : existingEntry!,
+          };
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
           return {
             ok: false,
             code: 'BACKEND_UNAVAILABLE',
-            message: `Firestore 트랜잭션 커밋 실패 (${commitRes.status}): ${await commitRes.text()}`,
+            message: `Firestore 트랜잭션 통신 오류: ${reason}`,
           };
+        } finally {
+          if (transaction && !committed) {
+            await rollbackTransaction(transaction);
+          }
         }
-
-        return {
-          ok: true,
-          status: shouldUpdateEntry ? 'recorded' : 'not-improved',
-          record: shouldUpdateEntry ? candidate : existingEntry!,
-        };
       }
 
       return {
