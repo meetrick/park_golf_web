@@ -1,5 +1,5 @@
-import type { CourseVersion, RulesetVersion, Scorecard } from '@park-golf/contracts';
-import type { AuthSession } from './authService';
+import type { CourseDefinition, CourseVersion, RulesetVersion, Scorecard } from '@park-golf/contracts';
+import type { TokenVerifier } from './authService';
 import { buildLeaderboardEntryPath, buildLeaderboardScopePath } from './emulatorConfig';
 
 export type ScoreVerificationStatus = 'verified' | 'unverified' | 'rejected';
@@ -10,21 +10,19 @@ export interface ScoreVerificationRecord {
   readonly verifiedAt: string;
 }
 
-export interface VerifiedRoundSubmission {
-  readonly submissionId: string;
+/**
+ * 신뢰 백엔드 전용 저장소(/rounds/{roundId})에서 읽는 서버 검증 라운드 기록.
+ * 클라이언트는 이 구조를 직접 제출하거나 수정할 수 없다(firestore.rules: allow write: if false).
+ */
+export interface ServerVerifiedRoundRecord {
+  readonly roundId: string;
   readonly uid: string;
   readonly displayName: string;
   readonly course: CourseVersion;
   readonly ruleset: RulesetVersion;
-  readonly expectedHoleIds: readonly string[];
   readonly scorecard: Scorecard;
   readonly submittedAt: string;
   readonly verification: ScoreVerificationRecord;
-}
-
-export interface LeaderboardActor {
-  readonly role: 'client' | 'trusted-verifier';
-  readonly session: AuthSession;
 }
 
 export interface LeaderboardScope {
@@ -32,23 +30,28 @@ export interface LeaderboardScope {
   readonly ruleset: RulesetVersion;
 }
 
-export interface LeaderboardEntry {
-  readonly rank: number;
+export interface StoredLeaderboardRecord {
   readonly uid: string;
   readonly displayName: string;
   readonly bestStrokes: number;
   readonly strokeTotal: number;
   readonly penaltyTotal: number;
-  readonly submissionId: string;
+  readonly roundId: string;
   readonly achievedAt: string;
   readonly scopePath: string;
   readonly entryPath: string;
+}
+
+export interface LeaderboardEntry extends StoredLeaderboardRecord {
+  readonly rank: number;
 }
 
 export type LeaderboardErrorCode =
   | 'AUTH_REQUIRED'
   | 'FORBIDDEN_CLIENT_WRITE'
   | 'FORBIDDEN_UID_MISMATCH'
+  | 'ROUND_NOT_FOUND'
+  | 'UNKNOWN_COURSE'
   | 'UNVERIFIED_SCORE'
   | 'INCOMPLETE_SCORECARD'
   | 'INVALID_SCORE_DATA';
@@ -73,38 +76,70 @@ export type LeaderboardQueryResult =
     }
   | {
       readonly ok: false;
-      readonly code: 'AUTH_REQUIRED';
+      readonly code: 'AUTH_REQUIRED' | 'FORBIDDEN_CLIENT_WRITE';
       readonly message: string;
     };
 
+/**
+ * 신뢰 서버가 보유한 코스별 기준 홀 카탈로그.
+ * 호출 인자가 아닌 서버 측 등록 코스 정의에서만 기준 홀 목록을 취득한다.
+ */
+export interface CourseHoleCatalog {
+  getExpectedHoleIds(course: CourseVersion): readonly string[] | null;
+}
+
+export function createCourseHoleCatalog(
+  courses: readonly Pick<CourseDefinition, 'ref' | 'holes'>[],
+): CourseHoleCatalog {
+  const byScope = new Map<string, readonly string[]>();
+  for (const course of courses) {
+    const key = `${encodeURIComponent(course.ref.id)}@${encodeURIComponent(course.ref.version)}`;
+    byScope.set(
+      key,
+      Object.freeze(course.holes.map((hole) => hole.id)),
+    );
+  }
+  return {
+    getExpectedHoleIds(course) {
+      const key = `${encodeURIComponent(course.id)}@${encodeURIComponent(course.version)}`;
+      return byScope.get(key) ?? null;
+    },
+  };
+}
+
+export interface LeaderboardBackend {
+  verifyIdToken(idToken: string): Promise<{ readonly ok: true; readonly uid: string } | { readonly ok: false; readonly message: string }>;
+  getTrustedRound(roundId: string): Promise<ServerVerifiedRoundRecord | null>;
+  getProcessedRoundOwner(scopePath: string, roundId: string): Promise<string | null>;
+  markRoundProcessed(scopePath: string, roundId: string, uid: string): Promise<void>;
+  readTrustedEntries(scopePath: string): Promise<readonly StoredLeaderboardRecord[]>;
+  writeTrustedEntry(entryPath: string, record: StoredLeaderboardRecord): Promise<void>;
+  listEntriesAsClient(
+    idToken: string | null,
+    scopePath: string,
+  ): Promise<
+    | { readonly ok: true; readonly entries: readonly StoredLeaderboardRecord[] }
+    | { readonly ok: false; readonly code: 'AUTH_REQUIRED'; readonly message: string }
+  >;
+  attemptClientDirectWrite(
+    idToken: string | null,
+    entryPath: string,
+    record: StoredLeaderboardRecord,
+  ): Promise<{ readonly ok: false; readonly code: 'AUTH_REQUIRED' | 'FORBIDDEN_CLIENT_WRITE'; readonly message: string }>;
+}
+
+export interface LeaderboardServiceOptions {
+  readonly backend: LeaderboardBackend;
+  readonly courseCatalog: CourseHoleCatalog;
+}
+
 export interface LeaderboardService {
-  submitVerifiedScore(
-    actor: LeaderboardActor,
-    submission: VerifiedRoundSubmission,
-  ): ScoreSubmissionResult;
+  submitVerifiedRound(idToken: string | null, roundId: string): Promise<ScoreSubmissionResult>;
   listLeaderboard(
-    session: AuthSession,
+    idToken: string | null,
     scope: LeaderboardScope,
     options?: { readonly limit?: number },
-  ): LeaderboardQueryResult;
-}
-
-interface StoredLeaderboardRecord {
-  readonly uid: string;
-  readonly displayName: string;
-  readonly bestStrokes: number;
-  readonly strokeTotal: number;
-  readonly penaltyTotal: number;
-  readonly submissionId: string;
-  readonly achievedAt: string;
-  readonly achievedAtMs: number;
-  readonly scopePath: string;
-  readonly entryPath: string;
-}
-
-interface ScopeStore {
-  readonly entriesByUid: Map<string, StoredLeaderboardRecord>;
-  readonly processedSubmissionOwners: Map<string, string>;
+  ): Promise<LeaderboardQueryResult>;
 }
 
 function parseTimestampMs(value: string): number | null {
@@ -118,13 +153,17 @@ function compareRecords(a: StoredLeaderboardRecord, b: StoredLeaderboardRecord):
   if (a.bestStrokes !== b.bestStrokes) {
     return a.bestStrokes - b.bestStrokes;
   }
-  if (a.achievedAtMs !== b.achievedAtMs) {
-    return a.achievedAtMs - b.achievedAtMs;
+  const aMs = parseTimestampMs(a.achievedAt) ?? Number.MAX_SAFE_INTEGER;
+  const bMs = parseTimestampMs(b.achievedAt) ?? Number.MAX_SAFE_INTEGER;
+  if (aMs !== bMs) {
+    return aMs - bMs;
   }
   return a.uid.localeCompare(b.uid);
 }
 
-function buildRankedEntries(records: Iterable<StoredLeaderboardRecord>): LeaderboardEntry[] {
+export function rankLeaderboardRecords(
+  records: readonly StoredLeaderboardRecord[],
+): readonly LeaderboardEntry[] {
   const sorted = [...records].sort(compareRecords);
   const ranked: LeaderboardEntry[] = [];
   let previousStrokes: number | null = null;
@@ -135,20 +174,7 @@ function buildRankedEntries(records: Iterable<StoredLeaderboardRecord>): Leaderb
       currentRank = index + 1;
       previousStrokes = record.bestStrokes;
     }
-    ranked.push(
-      Object.freeze({
-        rank: currentRank,
-        uid: record.uid,
-        displayName: record.displayName,
-        bestStrokes: record.bestStrokes,
-        strokeTotal: record.strokeTotal,
-        penaltyTotal: record.penaltyTotal,
-        submissionId: record.submissionId,
-        achievedAt: record.achievedAt,
-        scopePath: record.scopePath,
-        entryPath: record.entryPath,
-      }),
-    );
+    ranked.push(Object.freeze({ ...record, rank: currentRank }));
   }
 
   return ranked;
@@ -227,36 +253,16 @@ function validateScorecardTotals(
 
 /**
  * 코스·규칙 버전별 순위표 서비스.
- * - 클라이언트 직접 쓰기 전면 금지(신뢰 검증자 역할만 반영 가능)
- * - 검증된 완료 스코어카드만 허용
- * - submissionId 기준 중복 제출 멱등 처리 및 동일 사용자의 최고(최소 타수) 기록 유지
- * - 저타수 우선·달성 시각 우선 경쟁 순위(1, 1, 3) 정렬
+ * - 호출자는 오직 idToken과 roundId만 전달하며, 검증 권한·검증 라운드·기준 홀 목록은
+ *   모두 신뢰 백엔드(LeaderboardBackend)와 서버 코스 카탈로그(CourseHoleCatalog)에서 취득한다.
+ * - 조회(listLeaderboard)는 클라이언트 경계(idToken)로 실행되어 Firestore Rules의 인증 제약을 따른다.
  */
-export function createLeaderboardService(): LeaderboardService {
-  const scopes = new Map<string, ScopeStore>();
-
-  function getOrCreateScope(scopePath: string): ScopeStore {
-    const existing = scopes.get(scopePath);
-    if (existing) return existing;
-    const created: ScopeStore = {
-      entriesByUid: new Map(),
-      processedSubmissionOwners: new Map(),
-    };
-    scopes.set(scopePath, created);
-    return created;
-  }
+export function createLeaderboardService(options: LeaderboardServiceOptions): LeaderboardService {
+  const { backend, courseCatalog } = options;
 
   return {
-    submitVerifiedScore(actor, submission) {
-      if (actor.role !== 'trusted-verifier') {
-        return {
-          ok: false,
-          code: 'FORBIDDEN_CLIENT_WRITE',
-          message: '클라이언트는 순위표에 직접 점수를 쓸 수 없습니다. 신뢰 검증 경로를 사용하세요.',
-        };
-      }
-
-      if (!actor.session.isAuthenticated) {
+    async submitVerifiedRound(idToken, roundId) {
+      if (!idToken || idToken.trim().length === 0) {
         return {
           ok: false,
           code: 'AUTH_REQUIRED',
@@ -264,21 +270,45 @@ export function createLeaderboardService(): LeaderboardService {
         };
       }
 
-      if (
-        actor.session.uid !== submission.uid ||
-        submission.scorecard.playerId !== submission.uid
-      ) {
+      const verifiedToken = await backend.verifyIdToken(idToken);
+      if (!verifiedToken.ok) {
+        return {
+          ok: false,
+          code: 'AUTH_REQUIRED',
+          message: verifiedToken.message,
+        };
+      }
+
+      const normalizedRoundId = roundId.trim();
+      if (normalizedRoundId.length === 0) {
+        return {
+          ok: false,
+          code: 'INVALID_SCORE_DATA',
+          message: '라운드 ID가 비어 있습니다.',
+        };
+      }
+
+      const round = await backend.getTrustedRound(normalizedRoundId);
+      if (!round) {
+        return {
+          ok: false,
+          code: 'ROUND_NOT_FOUND',
+          message: `서버에 검증 기록이 없는 라운드입니다: ${normalizedRoundId}`,
+        };
+      }
+
+      if (round.uid !== verifiedToken.uid || round.scorecard.playerId !== verifiedToken.uid) {
         return {
           ok: false,
           code: 'FORBIDDEN_UID_MISMATCH',
-          message: '제출 사용자 ID와 인증 세션 또는 스코어카드 플레이어 ID가 일치하지 않습니다.',
+          message: '인증된 사용자와 서버 라운드 기록의 소유자가 일치하지 않습니다.',
         };
       }
 
       if (
-        submission.verification.status !== 'verified' ||
-        submission.verification.verifiedBy.trim().length === 0 ||
-        parseTimestampMs(submission.verification.verifiedAt) === null
+        round.verification.status !== 'verified' ||
+        round.verification.verifiedBy.trim().length === 0 ||
+        parseTimestampMs(round.verification.verifiedAt) === null
       ) {
         return {
           ok: false,
@@ -287,89 +317,87 @@ export function createLeaderboardService(): LeaderboardService {
         };
       }
 
-      const submissionId = submission.submissionId.trim();
-      const displayName = submission.displayName.trim();
-      const achievedAtMs = parseTimestampMs(submission.submittedAt);
-      if (submissionId.length === 0 || displayName.length === 0 || achievedAtMs === null) {
+      const expectedHoleIds = courseCatalog.getExpectedHoleIds(round.course);
+      if (!expectedHoleIds) {
         return {
           ok: false,
-          code: 'INVALID_SCORE_DATA',
-          message: '제출 ID, 표시 이름, 제출 시각이 유효해야 합니다.',
+          code: 'UNKNOWN_COURSE',
+          message: `신뢰 카탈로그에 등록되지 않은 코스 버전입니다 (${round.course.id}@${round.course.version}).`,
         };
       }
 
-      const totals = validateScorecardTotals(submission.scorecard, submission.expectedHoleIds);
+      const displayName = round.displayName.trim();
+      if (displayName.length === 0 || parseTimestampMs(round.submittedAt) === null) {
+        return {
+          ok: false,
+          code: 'INVALID_SCORE_DATA',
+          message: '라운드 표시 이름 또는 제출 시각이 유효하지 않습니다.',
+        };
+      }
+
+      const totals = validateScorecardTotals(round.scorecard, expectedHoleIds);
       if (!totals.ok) {
         return totals;
       }
 
-      const scopePath = buildLeaderboardScopePath(submission.course, submission.ruleset);
-      const entryPath = buildLeaderboardEntryPath(
-        submission.course,
-        submission.ruleset,
-        submission.uid,
-      );
-      const store = getOrCreateScope(scopePath);
+      const scopePath = buildLeaderboardScopePath(round.course, round.ruleset);
+      const entryPath = buildLeaderboardEntryPath(round.course, round.ruleset, verifiedToken.uid);
 
-      // 동일 submissionId 중복 제출은 소유자 일치 시에만 멱등 처리하고, 타 사용자 재사용은 차단
-      const existingOwner = store.processedSubmissionOwners.get(submissionId);
-      if (existingOwner !== undefined) {
-        if (existingOwner !== submission.uid) {
+      const processedOwner = await backend.getProcessedRoundOwner(scopePath, normalizedRoundId);
+      if (processedOwner !== null) {
+        if (processedOwner !== verifiedToken.uid) {
           return {
             ok: false,
             code: 'FORBIDDEN_UID_MISMATCH',
-            message: '다른 사용자가 이미 사용한 제출 ID입니다.',
+            message: '다른 사용자가 이미 처리한 라운드 ID입니다.',
           };
         }
-        const ranked = buildRankedEntries(store.entriesByUid.values());
-        const existingEntry = ranked.find((entry) => entry.uid === submission.uid)!;
+        const entries = await backend.readTrustedEntries(scopePath);
+        const existingEntry = rankLeaderboardRecords(entries).find(
+          (entry) => entry.uid === verifiedToken.uid,
+        )!;
         return { ok: true, status: 'duplicate', entry: existingEntry };
       }
 
-      store.processedSubmissionOwners.set(submissionId, submission.uid);
-      const previous = store.entriesByUid.get(submission.uid);
+      const currentEntries = await backend.readTrustedEntries(scopePath);
+      const previous = currentEntries.find((entry) => entry.uid === verifiedToken.uid);
+      await backend.markRoundProcessed(scopePath, normalizedRoundId, verifiedToken.uid);
 
-      // 파크골프는 타수가 낮을수록 우수하므로 기존 기록보다 개선된 경우에만 갱신
       if (previous && totals.grandTotal >= previous.bestStrokes) {
-        const ranked = buildRankedEntries(store.entriesByUid.values());
-        const existingEntry = ranked.find((entry) => entry.uid === submission.uid)!;
+        const existingEntry = rankLeaderboardRecords(currentEntries).find(
+          (entry) => entry.uid === verifiedToken.uid,
+        )!;
         return { ok: true, status: 'not-improved', entry: existingEntry };
       }
 
-      store.entriesByUid.set(submission.uid, {
-        uid: submission.uid,
+      const nextRecord: StoredLeaderboardRecord = Object.freeze({
+        uid: verifiedToken.uid,
         displayName,
         bestStrokes: totals.grandTotal,
         strokeTotal: totals.strokeTotal,
         penaltyTotal: totals.penaltyTotal,
-        submissionId,
-        achievedAt: submission.submittedAt,
-        achievedAtMs,
+        roundId: normalizedRoundId,
+        achievedAt: round.submittedAt,
         scopePath,
         entryPath,
       });
+      await backend.writeTrustedEntry(entryPath, nextRecord);
 
-      const ranked = buildRankedEntries(store.entriesByUid.values());
-      const recordedEntry = ranked.find((entry) => entry.uid === submission.uid)!;
+      const updatedEntries = await backend.readTrustedEntries(scopePath);
+      const recordedEntry = rankLeaderboardRecords(updatedEntries).find(
+        (entry) => entry.uid === verifiedToken.uid,
+      )!;
       return { ok: true, status: 'recorded', entry: recordedEntry };
     },
 
-    listLeaderboard(session, scope, options = {}) {
-      if (!session.isAuthenticated) {
-        return {
-          ok: false,
-          code: 'AUTH_REQUIRED',
-          message: '순위표 조회는 로그인 후 이용할 수 있습니다.',
-        };
-      }
-
+    async listLeaderboard(idToken, scope, options = {}) {
       const scopePath = buildLeaderboardScopePath(scope.course, scope.ruleset);
-      const store = scopes.get(scopePath);
-      if (!store) {
-        return { ok: true, scopePath, entries: [] };
+      const clientResult = await backend.listEntriesAsClient(idToken, scopePath);
+      if (!clientResult.ok) {
+        return clientResult;
       }
 
-      const ranked = buildRankedEntries(store.entriesByUid.values());
+      const ranked = rankLeaderboardRecords(clientResult.entries);
       const limit = options.limit;
       const entries =
         limit !== undefined && Number.isInteger(limit) && limit >= 0
@@ -377,6 +405,90 @@ export function createLeaderboardService(): LeaderboardService {
           : ranked;
 
       return { ok: true, scopePath, entries };
+    },
+  };
+}
+
+export interface InMemoryLeaderboardBackend extends LeaderboardBackend {
+  seedTrustedRound(round: ServerVerifiedRoundRecord): void;
+}
+
+/**
+ * 단위 테스트 전용 인메모리 LeaderboardBackend(테스트 더블).
+ * 실제 Firebase Rules·인증 토큰 검증은 createFirebaseEmulatorLeaderboardBackend를 사용한다.
+ */
+export function createInMemoryLeaderboardBackend(
+  tokenVerifier: TokenVerifier,
+): InMemoryLeaderboardBackend {
+  const rounds = new Map<string, ServerVerifiedRoundRecord>();
+  const entriesByScope = new Map<string, Map<string, StoredLeaderboardRecord>>();
+  const processedByScope = new Map<string, Map<string, string>>();
+
+  return {
+    seedTrustedRound(round) {
+      rounds.set(round.roundId, round);
+    },
+
+    async verifyIdToken(idToken) {
+      const verified = await tokenVerifier.verifyIdToken(idToken);
+      if (!verified.ok) {
+        return { ok: false, message: verified.message };
+      }
+      return { ok: true, uid: verified.value.uid };
+    },
+
+    async getTrustedRound(roundId) {
+      return rounds.get(roundId) ?? null;
+    },
+
+    async getProcessedRoundOwner(scopePath, roundId) {
+      return processedByScope.get(scopePath)?.get(roundId) ?? null;
+    },
+
+    async markRoundProcessed(scopePath, roundId, uid) {
+      let map = processedByScope.get(scopePath);
+      if (!map) {
+        map = new Map();
+        processedByScope.set(scopePath, map);
+      }
+      map.set(roundId, uid);
+    },
+
+    async readTrustedEntries(scopePath) {
+      const map = entriesByScope.get(scopePath);
+      return map ? [...map.values()] : [];
+    },
+
+    async writeTrustedEntry(entryPath, record) {
+      let map = entriesByScope.get(record.scopePath);
+      if (!map) {
+        map = new Map();
+        entriesByScope.set(record.scopePath, map);
+      }
+      map.set(record.uid, { ...record, entryPath });
+    },
+
+    async listEntriesAsClient(idToken, scopePath) {
+      if (!idToken) {
+        return { ok: false, code: 'AUTH_REQUIRED', message: '순위표 조회는 로그인 후 이용할 수 있습니다.' };
+      }
+      const verified = await tokenVerifier.verifyIdToken(idToken);
+      if (!verified.ok) {
+        return { ok: false, code: 'AUTH_REQUIRED', message: verified.message };
+      }
+      const map = entriesByScope.get(scopePath);
+      return { ok: true, entries: map ? [...map.values()] : [] };
+    },
+
+    async attemptClientDirectWrite(idToken) {
+      if (!idToken) {
+        return { ok: false, code: 'AUTH_REQUIRED', message: '인증이 필요합니다.' };
+      }
+      return {
+        ok: false,
+        code: 'FORBIDDEN_CLIENT_WRITE',
+        message: '클라이언트는 순위표에 직접 쓸 수 없습니다 (firestore.rules: allow write: if false).',
+      };
     },
   };
 }

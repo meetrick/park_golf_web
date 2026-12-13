@@ -13,33 +13,50 @@ export {
 
 export {
   createGuestSession,
+  createInMemoryAuthAdapter,
   createOptionalAuthService,
   validateUserProfileInput,
   type AccessibilityPreset,
+  type AuthAdapter,
   type AuthenticatedSession,
   type AuthErrorCode,
   type AuthProviderKind,
   type AuthResult,
   type AuthSession,
+  type AuthSignInRequest,
   type GuestAuthSession,
   type OptionalAuthService,
   type OptionalAuthServiceOptions,
   type PreferredLanguage,
-  type SignInInput,
+  type TokenVerifier,
   type UserProfile,
   type UserProfileInput,
+  type VerifiedAuthToken,
 } from './authService';
 
 export {
+  createCourseHoleCatalog,
+  createInMemoryLeaderboardBackend,
   createLeaderboardService,
-  type LeaderboardActor,
+  rankLeaderboardRecords,
+  type CourseHoleCatalog,
+  type InMemoryLeaderboardBackend,
+  type LeaderboardBackend,
   type LeaderboardEntry,
   type LeaderboardErrorCode,
   type LeaderboardQueryResult,
   type LeaderboardScope,
   type LeaderboardService,
+  type LeaderboardServiceOptions,
   type ScoreSubmissionResult,
   type ScoreVerificationRecord,
   type ScoreVerificationStatus,
-  type VerifiedRoundSubmission,
+  type ServerVerifiedRoundRecord,
+  type StoredLeaderboardRecord,
 } from './leaderboardService';
+
+export {
+  createFirebaseEmulatorAuthAdapter,
+  createFirebaseEmulatorLeaderboardBackend,
+  type FirebaseEmulatorLeaderboardBackend,
+} from './firebaseEmulatorAdapter';

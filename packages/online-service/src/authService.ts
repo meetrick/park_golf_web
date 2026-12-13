@@ -1,6 +1,6 @@
 export type PreferredLanguage = 'ko' | 'en';
 export type AccessibilityPreset = 'default' | 'large-text' | 'high-contrast';
-export type AuthProviderKind = 'anonymous' | 'email' | 'google';
+export type AuthProviderKind = 'anonymous' | 'email';
 
 export interface UserProfile {
   readonly uid: string;
@@ -20,6 +20,7 @@ export interface UserProfileInput {
 export interface GuestAuthSession {
   readonly mode: 'guest';
   readonly uid: null;
+  readonly idToken: null;
   readonly isAuthenticated: false;
   readonly canPlaySinglePlayer: true;
   readonly canSubmitLeaderboard: false;
@@ -28,6 +29,7 @@ export interface GuestAuthSession {
 export interface AuthenticatedSession {
   readonly mode: 'authenticated';
   readonly uid: string;
+  readonly idToken: string;
   readonly provider: AuthProviderKind;
   readonly isAuthenticated: true;
   readonly canPlaySinglePlayer: true;
@@ -39,42 +41,78 @@ export type AuthSession = GuestAuthSession | AuthenticatedSession;
 
 export type AuthErrorCode =
   | 'AUTH_REQUIRED'
+  | 'AUTH_PROVIDER_ERROR'
   | 'FORBIDDEN_PROFILE_ACCESS'
   | 'INVALID_PROFILE'
-  | 'INVALID_UID';
+  | 'PROFILE_NOT_FOUND';
 
 export type AuthResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly code: AuthErrorCode; readonly message: string };
 
-export interface SignInInput {
+export type AuthSignInRequest =
+  | {
+      readonly provider: 'anonymous';
+      readonly displayName: string;
+      readonly preferredLanguage?: PreferredLanguage;
+      readonly accessibilityPreset?: AccessibilityPreset;
+    }
+  | {
+      readonly provider: 'email';
+      readonly email: string;
+      readonly password: string;
+      readonly createAccount?: boolean;
+      readonly displayName: string;
+      readonly preferredLanguage?: PreferredLanguage;
+      readonly accessibilityPreset?: AccessibilityPreset;
+    };
+
+export interface VerifiedAuthToken {
   readonly uid: string;
   readonly provider: AuthProviderKind;
-  readonly displayName: string;
-  readonly preferredLanguage?: PreferredLanguage;
-  readonly accessibilityPreset?: AccessibilityPreset;
+  readonly idToken: string;
+}
+
+export interface TokenVerifier {
+  verifyIdToken(
+    idToken: string,
+  ): Promise<AuthResult<{ readonly uid: string; readonly provider: AuthProviderKind }>>;
+}
+
+export interface AuthAdapter extends TokenVerifier {
+  authenticate(request: AuthSignInRequest): Promise<AuthResult<VerifiedAuthToken>>;
+  readProfile(idToken: string, targetUid: string): Promise<AuthResult<UserProfile>>;
+  writeProfile(
+    idToken: string,
+    targetUid: string,
+    profile: Omit<UserProfile, 'uid'>,
+  ): Promise<AuthResult<UserProfile>>;
 }
 
 export interface OptionalAuthServiceOptions {
+  readonly adapter: AuthAdapter;
   readonly now?: () => string;
 }
 
 export interface OptionalAuthService {
   getSession(): AuthSession;
-  signIn(input: SignInInput): AuthResult<AuthenticatedSession>;
+  signIn(request: AuthSignInRequest): Promise<AuthResult<AuthenticatedSession>>;
   signOut(): GuestAuthSession;
-  getProfile(targetUid: string): AuthResult<UserProfile>;
-  updateProfile(targetUid: string, patch: Partial<UserProfileInput>): AuthResult<UserProfile>;
+  getProfile(targetUid: string): Promise<AuthResult<UserProfile>>;
+  updateProfile(
+    targetUid: string,
+    patch: Partial<UserProfileInput>,
+  ): Promise<AuthResult<UserProfile>>;
 }
 
 const VALID_LANGUAGES = new Set<PreferredLanguage>(['ko', 'en']);
 const VALID_PRESETS = new Set<AccessibilityPreset>(['default', 'large-text', 'high-contrast']);
-const UID_PATTERN = /^[A-Za-z0-9_-]{3,64}$/;
 
 export function createGuestSession(): GuestAuthSession {
   return Object.freeze({
     mode: 'guest',
     uid: null,
+    idToken: null,
     isAuthenticated: false,
     canPlaySinglePlayer: true,
     canSubmitLeaderboard: false,
@@ -127,13 +165,14 @@ export function validateUserProfileInput(
 
 /**
  * 싱글 플레이는 게스트 상태로 즉시 가능하며, 로그인은 선택 기능으로 제공하는 인증 서비스.
- * firestore.rules의 users/{uid} 본인 소유 권한 및 프로필 필드 제약을 동일하게 강제한다.
+ * 호출자로부터 임의의 uid를 받지 않고, AuthAdapter(예: Firebase Auth Emulator)가 발급·검증한
+ * 토큰과 Firestore Rules 소유권 경계를 통해 세션과 프로필을 관리한다.
  */
 export function createOptionalAuthService(
-  options: OptionalAuthServiceOptions = {},
+  options: OptionalAuthServiceOptions,
 ): OptionalAuthService {
+  const { adapter } = options;
   const now = options.now ?? (() => new Date().toISOString());
-  const profiles = new Map<string, UserProfile>();
   let session: AuthSession = createGuestSession();
 
   return {
@@ -141,41 +180,51 @@ export function createOptionalAuthService(
       return session;
     },
 
-    signIn(input) {
-      const uid = input.uid.trim();
-      if (!UID_PATTERN.test(uid)) {
-        return {
-          ok: false,
-          code: 'INVALID_UID',
-          message: '유효하지 않은 사용자 ID(uid) 형식입니다.',
-        };
-      }
-
-      const validated = validateUserProfileInput(input);
+    async signIn(request) {
+      const validated = validateUserProfileInput(request);
       if (!validated.ok) {
         return validated;
       }
 
+      const authResult = await adapter.authenticate(request);
+      if (!authResult.ok) {
+        return authResult;
+      }
+
+      const { uid, idToken, provider } = authResult.value;
+      const verified = await adapter.verifyIdToken(idToken);
+      if (!verified.ok || verified.value.uid !== uid) {
+        return {
+          ok: false,
+          code: 'AUTH_PROVIDER_ERROR',
+          message: '인증 제공자 토큰 검증에 실패했습니다.',
+        };
+      }
+
       const timestamp = now();
-      const existing = profiles.get(uid);
-      const profile: UserProfile = Object.freeze({
-        uid,
+      const existing = await adapter.readProfile(idToken, uid);
+      const createdAt = existing.ok ? existing.value.createdAt : timestamp;
+
+      const written = await adapter.writeProfile(idToken, uid, {
         displayName: validated.value.displayName,
         preferredLanguage: validated.value.preferredLanguage,
         accessibilityPreset: validated.value.accessibilityPreset,
-        createdAt: existing?.createdAt ?? timestamp,
+        createdAt,
         updatedAt: timestamp,
       });
+      if (!written.ok) {
+        return written;
+      }
 
-      profiles.set(uid, profile);
       session = Object.freeze({
         mode: 'authenticated',
         uid,
-        provider: input.provider,
+        idToken,
+        provider,
         isAuthenticated: true,
         canPlaySinglePlayer: true,
         canSubmitLeaderboard: true,
-        profile,
+        profile: written.value,
       });
 
       return { ok: true, value: session };
@@ -186,7 +235,7 @@ export function createOptionalAuthService(
       return session;
     },
 
-    getProfile(targetUid) {
+    async getProfile(targetUid) {
       if (!session.isAuthenticated) {
         return {
           ok: false,
@@ -194,7 +243,125 @@ export function createOptionalAuthService(
           message: '프로필 조회는 로그인 후 이용할 수 있습니다.',
         };
       }
-      if (session.uid !== targetUid) {
+      return adapter.readProfile(session.idToken, targetUid);
+    },
+
+    async updateProfile(targetUid, patch) {
+      if (!session.isAuthenticated) {
+        return {
+          ok: false,
+          code: 'AUTH_REQUIRED',
+          message: '프로필 수정은 로그인 후 이용할 수 있습니다.',
+        };
+      }
+
+      const existing = await adapter.readProfile(session.idToken, targetUid);
+      if (!existing.ok) {
+        return existing;
+      }
+
+      const validated = validateUserProfileInput({
+        displayName: patch.displayName ?? existing.value.displayName,
+        preferredLanguage: patch.preferredLanguage ?? existing.value.preferredLanguage,
+        accessibilityPreset: patch.accessibilityPreset ?? existing.value.accessibilityPreset,
+      });
+      if (!validated.ok) {
+        return validated;
+      }
+
+      const written = await adapter.writeProfile(session.idToken, targetUid, {
+        displayName: validated.value.displayName,
+        preferredLanguage: validated.value.preferredLanguage,
+        accessibilityPreset: validated.value.accessibilityPreset,
+        createdAt: existing.value.createdAt,
+        updatedAt: now(),
+      });
+      if (!written.ok) {
+        return written;
+      }
+
+      if (session.uid === targetUid) {
+        session = Object.freeze({
+          ...session,
+          profile: written.value,
+        });
+      }
+
+      return written;
+    },
+  };
+}
+
+/**
+ * 단위 테스트 전용 인메모리 AuthAdapter(테스트 더블).
+ * 실제 인증·규칙 검증은 createFirebaseEmulatorAuthAdapter와 로컬 Firebase Emulator를 사용한다.
+ */
+export function createInMemoryAuthAdapter(): AuthAdapter {
+  let seq = 1;
+  const emailAccounts = new Map<string, { uid: string; password: string }>();
+  const tokens = new Map<string, { uid: string; provider: AuthProviderKind }>();
+  const profiles = new Map<string, UserProfile>();
+
+  return {
+    async authenticate(request) {
+      if (request.provider === 'anonymous') {
+        const uid = `anon_${seq++}`;
+        const idToken = `test-token:${uid}:${seq}`;
+        tokens.set(idToken, { uid, provider: 'anonymous' });
+        return { ok: true, value: { uid, provider: 'anonymous', idToken } };
+      }
+
+      const email = request.email.trim().toLowerCase();
+      if (!email.includes('@') || request.password.length < 6) {
+        return {
+          ok: false,
+          code: 'AUTH_PROVIDER_ERROR',
+          message: '이메일 또는 비밀번호 형식이 올바르지 않습니다.',
+        };
+      }
+
+      let account = emailAccounts.get(email);
+      if (request.createAccount) {
+        if (account) {
+          return {
+            ok: false,
+            code: 'AUTH_PROVIDER_ERROR',
+            message: '이미 등록된 이메일 계정입니다.',
+          };
+        }
+        account = { uid: `email_${seq++}`, password: request.password };
+        emailAccounts.set(email, account);
+      } else if (!account || account.password !== request.password) {
+        return {
+          ok: false,
+          code: 'AUTH_PROVIDER_ERROR',
+          message: '이메일 또는 비밀번호가 일치하지 않습니다.',
+        };
+      }
+
+      const idToken = `test-token:${account.uid}:${seq++}`;
+      tokens.set(idToken, { uid: account.uid, provider: 'email' });
+      return { ok: true, value: { uid: account.uid, provider: 'email', idToken } };
+    },
+
+    async verifyIdToken(idToken) {
+      const record = tokens.get(idToken);
+      if (!record) {
+        return {
+          ok: false,
+          code: 'AUTH_REQUIRED',
+          message: '유효하지 않은 인증 토큰입니다.',
+        };
+      }
+      return { ok: true, value: record };
+    },
+
+    async readProfile(idToken, targetUid) {
+      const verified = tokens.get(idToken);
+      if (!verified) {
+        return { ok: false, code: 'AUTH_REQUIRED', message: '인증이 필요합니다.' };
+      }
+      if (verified.uid !== targetUid) {
         return {
           ok: false,
           code: 'FORBIDDEN_PROFILE_ACCESS',
@@ -205,62 +372,38 @@ export function createOptionalAuthService(
       if (!profile) {
         return {
           ok: false,
-          code: 'FORBIDDEN_PROFILE_ACCESS',
+          code: 'PROFILE_NOT_FOUND',
           message: '사용자 프로필을 찾을 수 없습니다.',
         };
       }
       return { ok: true, value: profile };
     },
 
-    updateProfile(targetUid, patch) {
-      if (!session.isAuthenticated) {
-        return {
-          ok: false,
-          code: 'AUTH_REQUIRED',
-          message: '프로필 수정은 로그인 후 이용할 수 있습니다.',
-        };
+    async writeProfile(idToken, targetUid, profileData) {
+      const verified = tokens.get(idToken);
+      if (!verified) {
+        return { ok: false, code: 'AUTH_REQUIRED', message: '인증이 필요합니다.' };
       }
-      if (session.uid !== targetUid) {
+      if (verified.uid !== targetUid) {
         return {
           ok: false,
           code: 'FORBIDDEN_PROFILE_ACCESS',
           message: '다른 사용자의 프로필은 수정할 수 없습니다.',
         };
       }
-
-      const existing = profiles.get(targetUid);
-      if (!existing) {
-        return {
-          ok: false,
-          code: 'FORBIDDEN_PROFILE_ACCESS',
-          message: '수정할 사용자 프로필을 찾을 수 없습니다.',
-        };
-      }
-
-      const validated = validateUserProfileInput({
-        displayName: patch.displayName ?? existing.displayName,
-        preferredLanguage: patch.preferredLanguage ?? existing.preferredLanguage,
-        accessibilityPreset: patch.accessibilityPreset ?? existing.accessibilityPreset,
-      });
+      const validated = validateUserProfileInput(profileData);
       if (!validated.ok) {
         return validated;
       }
-
-      const updated: UserProfile = Object.freeze({
-        ...existing,
+      const saved: UserProfile = Object.freeze({
+        uid: targetUid,
+        ...profileData,
         displayName: validated.value.displayName,
         preferredLanguage: validated.value.preferredLanguage,
         accessibilityPreset: validated.value.accessibilityPreset,
-        updatedAt: now(),
       });
-
-      profiles.set(targetUid, updated);
-      session = Object.freeze({
-        ...session,
-        profile: updated,
-      });
-
-      return { ok: true, value: updated };
+      profiles.set(targetUid, saved);
+      return { ok: true, value: saved };
     },
   };
 }
