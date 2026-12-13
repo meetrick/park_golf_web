@@ -2,7 +2,7 @@
 
 **단계 · MVP_DEVELOPMENT**
 
-첫 마일스톤은 로그인 없이 한 홀을 시작해 방향과 세기를 조작하고, 공을 컵에 넣어 타수를 확인하는 것입니다. 통합 이슈는 [첫 플레이 가능 홀 #22](https://github.com/meetrick/park_golf_web/issues/22)에서 추적합니다.
+첫 마일스톤은 로그인 없이 한 홀을 시작해 방향과 세기를 조작하고, 공을 컵에 넣어 타수를 확인하는 것입니다. 통합 이슈는 [첫 플레이 가능 홀 #22](https://github.com/meetrick/park_golf_web/issues/22)에서 추적합니다. 3홀 라운드 [#25](https://github.com/meetrick/park_golf_web/issues/25) 이후 MVP 접근성 검증은 [ACCESSIBILITY_MVP.md](ACCESSIBILITY_MVP.md)·[#26](https://github.com/meetrick/park_golf_web/issues/26)에서 기록합니다.
 
 ## 부트스트랩 완료 근거
 

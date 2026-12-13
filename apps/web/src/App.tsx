@@ -174,6 +174,7 @@ export function App() {
             <label className="pg-label scale-label">
               코스 선택
               <select
+                aria-label="코스 선택"
                 value={course.ref.id}
                 disabled={play.phase === 'moving'}
                 onChange={(event) => selectCourse(event.target.value)}
